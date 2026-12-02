@@ -1,0 +1,100 @@
+name: Build and Publish Docker Image
+
+on:
+  push:
+    branches: ["main", "master"]
+    tags: ["v*"]
+  pull_request:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare lowercase image repository name
+        id: meta
+        run: |
+          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          echo "repo_lower=${REPO_LOWER}" >> "$GITHUB_OUTPUT"
+          echo "ghcr_image=ghcr.io/${REPO_LOWER}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU (amd64 + arm64)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hub (optional if secrets configured)
+        if: github.event_name != 'pull_request' && secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != ''
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Compute Docker tags
+        id: tags
+        run: |
+          GHCR="${{ steps.meta.outputs.ghcr_image }}"
+          TAGS="${GHCR}:latest,${GHCR}:${{ steps.meta.outputs.short_sha }}"
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+            TAGS="${TAGS},${GHCR}:${TAG_NAME}"
+          fi
+          if [ -n "${{ secrets.DOCKERHUB_USERNAME }}" ] && [ -n "${{ secrets.DOCKERHUB_TOKEN }}" ]; then
+            DH_USER=$(echo "${{ secrets.DOCKERHUB_USERNAME }}" | tr '[:upper:]' '[:lower:]')
+            TAGS="${TAGS},${DH_USER}/blogverse:latest,${DH_USER}/blogverse:${{ steps.meta.outputs.short_sha }}"
+          fi
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push multi-arch Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.tags.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Output ready-to-use Docker & VPS run commands
+        if: always()
+        run: |
+          IMAGE="${{ steps.meta.outputs.ghcr_image }}:latest"
+          {
+            echo "## BlogVerse Docker 部署命令 / Deployment Commands"
+            echo ""
+            echo "### 1. 标准 Docker / 独角鲸云 / VPS 一键运行命令"
+            echo '```bash'
+            echo "docker pull ${IMAGE}"
+            echo "docker run -d --name blogverse --restart unless-stopped \\"
+            echo "  -p 3000:3000 \\"
+            echo "  -e PASSWORD=123456 \\"
+            echo "  -v blogverse_data:/app/.data \\"
+            echo "  ${IMAGE}"
+            echo '```'
+            echo ""
+            echo "### 2. ClawCloud (Cloady) / Zeabur / Sealos 容器参数"
+            echo "- **镜像地址 (Image)**: \`${IMAGE}\`"
+            echo "- **容器端口 (Container Port)**: \`3000\`"
+            echo "- **环境变量 (Env)**: \`PASSWORD=您的管理员密码\`"
+            echo "- **持久化挂载路径 (Mount Path)**: \`/app/.data\`"
+          } >> "$GITHUB_STEP_SUMMARY"

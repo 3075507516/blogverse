@@ -1,0 +1,29 @@
+services:
+  blogverse:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: blogverse
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      PASSWORD: "${PASSWORD:-123456}"
+      VITE_PASSWORD: "${VITE_PASSWORD:-123456}"
+      S3_ENDPOINT: "${S3_ENDPOINT:-}"
+      S3_BUCKET: "${S3_BUCKET:-}"
+      S3_REGION: "${S3_REGION:-auto}"
+      S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:-}"
+      S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:-}"
+      S3_PUBLIC_BASE_URL: "${S3_PUBLIC_BASE_URL:-}"
+      S3_FORCE_PATH_STYLE: "${S3_FORCE_PATH_STYLE:-false}"
+      CF_ACCOUNT_ID: "${CF_ACCOUNT_ID:-}"
+      CF_D1_DATABASE_ID: "${CF_D1_DATABASE_ID:-}"
+      CF_API_TOKEN: "${CF_API_TOKEN:-}"
+    volumes:
+      - blogverse_data:/app/.data
+
+volumes:
+  blogverse_data:

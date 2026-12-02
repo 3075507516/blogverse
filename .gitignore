@@ -70,3 +70,5 @@ artifacts/*.zip
 
 # Webdev artifacts (checkpoint zips, migrations, etc.)
 .webdev/
+.data/
+

@@ -1,0 +1,300 @@
+export interface ThemeStyle {
+  id: string;
+  name: string;
+  tagline: string;
+  primary: string;
+  accent: string;
+  accentSoft: string;
+  background: string;
+  cardBg: string;
+  text: string;
+  subText: string;
+  border: string;
+
+  // Structural & Aesthetic Tokens (distinct geometry, borders, shadows, glass/paper texture, typography)
+  surfaceStyle: "paper" | "brutalist" | "neon" | "typewriter" | "glass" | "oled" | "wood" | "film" | "editorial" | "aurora";
+  borderRadius: number;
+  borderWidth: number;
+  borderStyle?: "solid" | "dashed" | "double";
+  cardShadow: boolean;
+  cardShadowCss: string;
+  shadowColor?: string;
+  tagRadius: number;
+  badgeStyle: "pill" | "square" | "soft";
+  fontDesign: "serif" | "sans" | "mono";
+  backdropBlur?: boolean;
+  accentRailWidth: number;
+}
+
+export const THEME_STYLES: ThemeStyle[] = [
+  {
+    id: "xuan-paper",
+    name: "宣纸墨韵",
+    tagline: "宋瓷书简 · 衬线古风留白",
+    primary: "#2C2621",
+    accent: "#9C4124",
+    accentSoft: "#F7ECE4",
+    background: "#F5F0E8",
+    cardBg: "#FCFAF6",
+    text: "#2C2621",
+    subText: "#7E7369",
+    border: "#E3D5C5",
+    surfaceStyle: "paper",
+    borderRadius: 8,
+    borderWidth: 1,
+    borderStyle: "solid",
+    cardShadow: true,
+    cardShadowCss: "0 3px 12px rgba(100, 80, 60, 0.08), inset 0 1px 0 rgba(255,255,255,0.8)",
+    shadowColor: "rgba(100, 80, 60, 0.08)",
+    tagRadius: 4,
+    badgeStyle: "square",
+    fontDesign: "serif",
+    accentRailWidth: 4,
+  },
+  {
+    id: "swiss-minimal",
+    name: "瑞士包豪斯",
+    tagline: "粗框硬阴影 · 零圆角网格主义",
+    primary: "#000000",
+    accent: "#E63946",
+    accentSoft: "#FCE8E9",
+    background: "#F1F3F5",
+    cardBg: "#FFFFFF",
+    text: "#111111",
+    subText: "#5A626A",
+    border: "#000000",
+    surfaceStyle: "brutalist",
+    borderRadius: 0,
+    borderWidth: 2,
+    borderStyle: "solid",
+    cardShadow: true,
+    cardShadowCss: "4px 4px 0px #000000",
+    shadowColor: "#000000",
+    tagRadius: 0,
+    badgeStyle: "square",
+    fontDesign: "sans",
+    accentRailWidth: 8,
+  },
+  {
+    id: "cyber-punk",
+    name: "赛博霓虹",
+    tagline: "荧光发光边框 · 等宽未来终端",
+    primary: "#F8FAFC",
+    accent: "#00F0FF",
+    accentSoft: "#083344",
+    background: "#070B14",
+    cardBg: "#0F172A",
+    text: "#F0FDFA",
+    subText: "#94A3B8",
+    border: "#00F0FF",
+    surfaceStyle: "neon",
+    borderRadius: 4,
+    borderWidth: 1,
+    borderStyle: "solid",
+    cardShadow: true,
+    cardShadowCss: "0 0 16px rgba(0, 240, 255, 0.22), inset 0 0 8px rgba(0, 240, 255, 0.06)",
+    shadowColor: "rgba(0, 240, 255, 0.25)",
+    tagRadius: 2,
+    badgeStyle: "square",
+    fontDesign: "mono",
+    accentRailWidth: 3,
+  },
+  {
+    id: "retro-typewriter",
+    name: "复古打字机",
+    tagline: "虚线邮票框 · 机械等宽手稿",
+    primary: "#3D3A37",
+    accent: "#B85D19",
+    accentSoft: "#EFE8DC",
+    background: "#E8DFD1",
+    cardBg: "#F7F2E8",
+    text: "#36322E",
+    subText: "#7C7268",
+    border: "#B7A899",
+    surfaceStyle: "typewriter",
+    borderRadius: 4,
+    borderWidth: 2,
+    borderStyle: "dashed",
+    cardShadow: true,
+    cardShadowCss: "3px 3px 0px rgba(61, 58, 55, 0.22)",
+    shadowColor: "rgba(60, 50, 40, 0.14)",
+    tagRadius: 3,
+    badgeStyle: "square",
+    fontDesign: "mono",
+    accentRailWidth: 6,
+  },
+  {
+    id: "nordic-morandi",
+    name: "北欧毛玻璃",
+    tagline: "半透明磨砂 · 胶囊大圆角流",
+    primary: "#374151",
+    accent: "#5B8484",
+    accentSoft: "#E6EFEF",
+    background: "#E9EDED",
+    cardBg: "rgba(255, 255, 255, 0.78)",
+    text: "#273342",
+    subText: "#6E7E7E",
+    border: "rgba(255, 255, 255, 0.9)",
+    surfaceStyle: "glass",
+    borderRadius: 22,
+    borderWidth: 1,
+    borderStyle: "solid",
+    cardShadow: true,
+    cardShadowCss: "0 10px 30px rgba(91, 132, 132, 0.12)",
+    shadowColor: "rgba(107, 142, 142, 0.14)",
+    tagRadius: 999,
+    badgeStyle: "pill",
+    fontDesign: "sans",
+    backdropBlur: true,
+    accentRailWidth: 5,
+  },
+  {
+    id: "midnight-oled",
+    name: "极夜纯黑",
+    tagline: "无边框沉浸 · OLED 极光微光",
+    primary: "#FFFFFF",
+    accent: "#38BDF8",
+    accentSoft: "#172554",
+    background: "#000000",
+    cardBg: "#0B101B",
+    text: "#F8FAFC",
+    subText: "#94A3B8",
+    border: "#1E293B",
+    surfaceStyle: "oled",
+    borderRadius: 16,
+    borderWidth: 1,
+    borderStyle: "solid",
+    cardShadow: true,
+    cardShadowCss: "0 0 0 1px rgba(56, 189, 248, 0.14)",
+    tagRadius: 12,
+    badgeStyle: "soft",
+    fontDesign: "sans",
+    accentRailWidth: 4,
+  },
+  {
+    id: "forest-wood",
+    name: "森林原木",
+    tagline: "双线木雕框 · 苔藓自然质感",
+    primary: "#1C3322",
+    accent: "#2D6A4F",
+    accentSoft: "#E8F5EE",
+    background: "#EEF5F0",
+    cardBg: "#FCFDFD",
+    text: "#1B3B2B",
+    subText: "#52796F",
+    border: "#8BB89F",
+    surfaceStyle: "wood",
+    borderRadius: 14,
+    borderWidth: 3,
+    borderStyle: "double",
+    cardShadow: true,
+    cardShadowCss: "0 6px 18px rgba(45, 106, 79, 0.10)",
+    shadowColor: "rgba(45, 106, 79, 0.10)",
+    tagRadius: 8,
+    badgeStyle: "soft",
+    fontDesign: "sans",
+    accentRailWidth: 6,
+  },
+  {
+    id: "film-kodak",
+    name: "胶片拍立得",
+    tagline: "白边画框 · 暖阳衬线文艺感",
+    primary: "#28231D",
+    accent: "#E07A5F",
+    accentSoft: "#FCEEEA",
+    background: "#F7F1E7",
+    cardBg: "#FFFFFF",
+    text: "#2E2823",
+    subText: "#8A7D73",
+    border: "#E6D8C8",
+    surfaceStyle: "film",
+    borderRadius: 6,
+    borderWidth: 2,
+    borderStyle: "solid",
+    cardShadow: true,
+    cardShadowCss: "0 8px 20px rgba(40, 35, 29, 0.10), 0 2px 4px rgba(224, 122, 95, 0.08)",
+    shadowColor: "rgba(224, 122, 95, 0.12)",
+    tagRadius: 6,
+    badgeStyle: "soft",
+    fontDesign: "serif",
+    accentRailWidth: 5,
+  },
+  {
+    id: "royal-navy",
+    name: "华尔街报刊",
+    tagline: "严谨双栏 · 现代深蓝专栏体",
+    primary: "#0B2545",
+    accent: "#1D4ED8",
+    accentSoft: "#DBEAFE",
+    background: "#EFF3F9",
+    cardBg: "#FFFFFF",
+    text: "#0B2545",
+    subText: "#52667D",
+    border: "#C3D1E3",
+    surfaceStyle: "editorial",
+    borderRadius: 6,
+    borderWidth: 1,
+    borderStyle: "solid",
+    cardShadow: true,
+    cardShadowCss: "0 2px 6px rgba(11, 37, 69, 0.08)",
+    shadowColor: "rgba(11, 37, 69, 0.08)",
+    tagRadius: 4,
+    badgeStyle: "square",
+    fontDesign: "sans",
+    accentRailWidth: 6,
+  },
+  {
+    id: "aurora-dream",
+    name: "梦幻极光",
+    tagline: "流光渐变浮层 · 超大圆角星云",
+    primary: "#311847",
+    accent: "#8B5CF6",
+    accentSoft: "#F3E8FF",
+    background: "#F5F0FF",
+    cardBg: "rgba(255, 255, 255, 0.86)",
+    text: "#2E1065",
+    subText: "#7C6A96",
+    border: "#DDD6FE",
+    surfaceStyle: "aurora",
+    borderRadius: 26,
+    borderWidth: 1,
+    borderStyle: "solid",
+    cardShadow: true,
+    cardShadowCss: "0 12px 32px rgba(139, 92, 246, 0.18)",
+    shadowColor: "rgba(139, 92, 246, 0.16)",
+    tagRadius: 999,
+    badgeStyle: "pill",
+    fontDesign: "sans",
+    backdropBlur: true,
+    accentRailWidth: 5,
+  },
+];
+
+export interface TimezoneOption {
+  label: string;
+  zone: string;
+  offset: string;
+}
+
+export const TIMEZONES: TimezoneOption[] = [
+  { label: "北京/上海 (UTC+8)", zone: "Asia/Shanghai", offset: "+08:00" },
+  { label: "首尔 Seoul (UTC+9)", zone: "Asia/Seoul", offset: "+09:00" },
+  { label: "新加坡 (UTC+8)", zone: "Asia/Singapore", offset: "+08:00" },
+  { label: "新德里 (UTC+5:30)", zone: "Asia/Kolkata", offset: "+05:30" },
+  { label: "利雅得 (UTC+3)", zone: "Asia/Riyadh", offset: "+03:00" },
+  { label: "伦敦 London (UTC+0)", zone: "Europe/London", offset: "+00:00" },
+  { label: "巴黎/柏林 (UTC+1)", zone: "Europe/Paris", offset: "+01:00" },
+  { label: "纽约 New York (UTC-5)", zone: "America/New_York", offset: "-05:00" },
+  { label: "洛杉矶 (UTC-8)", zone: "America/Los_Angeles", offset: "-08:00" },
+  { label: "悉尼 Sydney (UTC+11)", zone: "Australia/Sydney", offset: "+11:00" },
+];
+
+export function getContrastText(hex: string): string {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return "#FFFFFF";
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.65 ? "#090D16" : "#FFFFFF";
+}
