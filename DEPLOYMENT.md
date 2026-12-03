@@ -1,83 +1,107 @@
 # BlogVerse 全平台部署与运维指南
 
-本项目已完成单进程全栈架构升级（Vite + React + Express，统一监听端口 `3000`），全面适配 **Docker / ClawCloud (Cloady) / Zeabur / Sealos / Coolify / 1Panel / Portainer**、**独角鲸云等 Linux VPS**，以及 **Cloudflare Pages / 腾讯云 (EdgeOne & COS) / 阿里云 (ESA & OSS)** 静态文件上传部署。
+本项目已完成全面兼容改造，同时支持 **GitHub Pages**、**Cloudflare Pages（Git 自动拉取 + Functions 全栈 + 直接上传）**、**腾讯云 (EdgeOne / COS)**、**阿里云 (ESA / OSS)**、**Docker / ClawCloud (Cloady) / Zeabur / 1Panel / 独角鲸云 VPS**，以及 **Vercel / Netlify**。
 
 ---
 
-## 一、GitHub Actions 自动化构建与镜像命令
+## 一、GitHub Pages 一键自动部署指南
 
-仓库已内置修复后的双工作流：
-1. **`.github/workflows/docker.yml`**：
-   - 自动适配大小写仓库名，使用 GitHub 内置 `GITHUB_TOKEN` 构建并推送多架构镜像（`linux/amd64` + `linux/arm64`）至 GitHub Container Registry (`ghcr.io`)，无需额外配置私密 Token 即可成功运行。
-   - 若您在仓库 Secrets 中配置了 `DOCKERHUB_USERNAME` 与 `DOCKERHUB_TOKEN`，工作流还会自动同步推送到 Docker Hub。
-   - 每次运行结束后，工作流 **Summary** 会直接生成可复制的 `docker pull`、`docker run` 以及 ClawCloud (Cloady) 填写参数。
-2. **`.github/workflows/pages.yml`**：
-   - 使用 Node 22 + `npm install` + `npm run build` 构建静态产物 `dist/`，自动注入 `404.html` 与 `_redirects`。
-   - 生成可供直接下载的 Artifact（`blogverse-pages-dist`），并支持自动部署 GitHub Pages。
+仓库已内置优化后的 `.github/workflows/pages.yml`，完美解决子路径资源 404 与 SPA 刷新白屏问题：
+
+### 操作步骤
+1. 将代码推送到您的 GitHub 仓库（`main` 或 `master` 分支）。
+2. 进入 GitHub 仓库页面 → **Settings（设置）** → **Pages**。
+3. 在 **Build and deployment → Source** 中选择 **GitHub Actions**。
+4. 触发方式：推送任意提交，或进入 **Actions → Deploy GitHub Pages & Build Cloud Pages Bundle → Run workflow**。
+5. 部署成功后，访问 `https://<您的用户名>.github.io/<仓库名>/` 即可使用（若绑定了自定义域名也会自动适配根路径 `/`）。
+
+### 已内置的 GitHub Pages 兼容修复
+- 自动探测仓库子路径并注入 `VITE_BASE_URL=/<repo>/`，所有 JS/CSS/图标均走相对基路径加载。
+- 自动生成 `404.html`（SPA 路由回退）与 `.nojekyll`（防止 `_` 开头文件被 Jekyll 忽略）。
+- 在 Workflow 的 **Artifacts** 中同时输出一份根路径打包产物 `blogverse-pages-dist`，可直接下载上传到 Cloudflare / 腾讯云 / 阿里云。
 
 ---
 
-## 二、Docker 与容器云平台部署 (ClawCloud / Cloady / Zeabur / 1Panel / 独角鲸云)
+## 二、Cloudflare Pages 部署指南（已彻底修复拉取/构建失败）
 
-### 1. 一键运行命令（适用于任何带 Docker 的 VPS / 独角鲸云）
+### 为什么此前在 CF 拉取 GitHub 构建 Pages 会失败？已全部修复：
+1. **移除冲突的旧 `bun.lock`**：旧模板遗留的 `bun.lock` 会触发 Cloudflare Pages 自动运行 `bun install --frozen-lockfile`，导致与新版 `package.json` 冲突报错；现已删除并统一为标准 `npm`。
+2. **锁定 Node 22 环境**：已添加 `.node-version`、`.nvmrc` 与 `package.json` `engines` 字段，确保 CF 构建机自动启用 Node 22（不再因默认旧 Node 版本报错）。
+3. **清理无效绑定配置**：提供干净的 `wrangler.jsonc`（仅指定 `pages_build_output_dir: "./dist"`），不硬编码不存在的 D1/R2 ID，拉取构建零报错。
+4. **内置无依赖 Pages Functions (`/functions/api/*`)**：直接支持 `/api/health`、`/api/status`、`/api/auth`、`/api/sync` 与 `/api/upload`。
+
+### 方式 A：Cloudflare Pages 关联 GitHub 自动拉取构建
+1. 登录 [Cloudflare Dashboard](https://dash.cloudflare.com/) → **Workers 和 Pages** → **创建** → **Pages** → **连接到 Git**。
+2. 选择您的 GitHub 仓库，配置构建参数：
+   - **构建命令 (Build command)**：`npm run build`
+   - **构建输出目录 (Build output directory)**：`dist`
+   - **环境变量（可选）**：`PASSWORD=您的管理员密码`（默认 `123456`）
+3. 点击 **保存并部署**，即可自动拉取并成功上线。
+4. **绑定全栈存储（可选）**：部署后进入 Pages 项目 → **设置 → 函数 (Functions)**：
+   - **D1 数据库绑定**：变量名填 `DB`，关联您创建的 D1 数据库（首次访问自动建表）。
+   - **R2 存储桶绑定**：变量名填 `BUCKET`，关联您的 R2 存储桶（文章配图自动持久化）。
+   - **KV 命名空间绑定**（可选备选）：变量名填 `KV`。
+
+### 方式 B：Cloudflare Pages 直接上传 ZIP / 文件夹
+1. 在应用内 **「我的 → Pages 静态上传包与部署指南」** 点击 **下载 Pages 上传包 (.zip)**（或从 GitHub Actions Artifacts 下载 `blogverse-pages-dist`）。
+2. 在 CF Dashboard 选择 **Workers 和 Pages → 创建 → Pages → 上传资产 (Upload assets)**，拖入 ZIP 即可发布。
+
+---
+
+## 三、腾讯云部署指南（EdgeOne Pages / COS）
+
+- **腾讯云 EdgeOne Pages（推荐）**：
+  - 关联 Git 仓库：构建命令填 `npm run build`，输出目录填 `dist`，Node 版本选 `22`。
+  - 直接上传：下载应用内导出的 `blogverse-pages-dist.zip` 解压后整包上传。
+- **腾讯云 COS 静态网站**：
+  1. 创建「公有读私有写」存储桶。
+  2. 开启 **基础配置 → 静态网站**：默认首页 `index.html`，错误文档 `404.html`。
+  3. 上传解压后的全部文件至存储桶根目录，或运行 `coscmd upload -r dist/ /`。
+
+---
+
+## 四、阿里云部署指南（ESA Pages / OSS）
+
+- **阿里云 ESA (Edge Security Acceleration)**：
+  - 创建 Pages 项目，构建命令填 `npm run build`，输出目录填 `dist`；或直接上传静态产物。
+- **阿里云 OSS 静态页面**：
+  1. 新建公共读 Bucket。
+  2. 在 **数据管理 → 静态页面** 设置默认首页 `index.html`，默认 404 页 `404.html`。
+  3. 上传 `dist/` 全部文件至根目录，或运行 `ossutil cp -r dist/ oss://your-bucket-name/ --update`。
+
+---
+
+## 五、Docker / ClawCloud (Cloady) / Zeabur / 独角鲸云 VPS
+
+### 1. GitHub Actions 自动镜像构建
+`.github/workflows/docker.yml` 使用仓库内置 `GITHUB_TOKEN` 自动构建 `linux/amd64` + `linux/arm64` 多架构镜像并推送至 `ghcr.io/<小写用户名>/<小写仓库名>:latest`（无需额外配置 Secret，若配置了 `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` 则同步双推），并在 Summary 输出一键命令。
+
+### 2. Docker / 独角鲸云 / VPS 一键运行
 ```bash
-# 拉取镜像（将 <owner>/<repo> 替换为您的 GitHub 小写用户名与仓库名）
 docker pull ghcr.io/<owner>/<repo>:latest
-
-# 启动容器（端口 3000，持久化 /app/.data）
 docker run -d \
   --name blogverse \
   --restart unless-stopped \
   -p 3000:3000 \
-  -e PASSWORD=您的管理员密码 \
+  -e PASSWORD=123456 \
   -v blogverse_data:/app/.data \
   ghcr.io/<owner>/<repo>:latest
 ```
 
-### 2. Docker Compose（适用于 1Panel / Portainer / 独角鲸云面板）
-项目根目录已自带 `docker-compose.yml`：
+### 3. Docker Compose（1Panel / Portainer）
 ```bash
 docker compose up -d --build
 ```
 
-### 3. ClawCloud (Cloady) / Zeabur / Sealos 参数模板
-- **Image Name**: `ghcr.io/<owner>/<repo>:latest`
-- **Container Port**: `3000`
-- **Environment Variables**:
-  - `PASSWORD`: 管理员密码（默认 `123456`）
-  - 可选对象存储变量：`S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_PUBLIC_BASE_URL`
-  - 可选 D1 数据库变量：`CF_ACCOUNT_ID`, `CF_D1_DATABASE_ID`, `CF_API_TOKEN`
-- **Storage / Volume Mount Path**: `/app/.data`
+### 4. ClawCloud (Cloady) / Zeabur / Sealos 参数
+- **镜像地址**：`ghcr.io/<owner>/<repo>:latest`
+- **容器端口**：`3000`
+- **环境变量**：`PASSWORD=您的密码`（可选：`S3_*` 对象存储、`CF_*` D1 数据库）
+- **持久化路径**：`/app/.data`
 
 ---
 
-## 三、Pages 静态文件上传部署指南（含直接下载包）
+## 六、Vercel 与 Netlify 一键部署
 
-您可以在应用内 **「我的 -> Pages 静态上传包与部署指南」** 一键下载 `blogverse-pages-dist.zip`（包含已编译的 `index.html`、`404.html`、`_redirects` 及全部 `assets/` 资源），或在本地执行 `npm install && npm run build` 获取 `dist/` 文件夹。
-
-### 1. Cloudflare Pages 上传部署
-1. 登录 Cloudflare Dashboard -> **Workers 和 Pages** -> **创建** -> **Pages** -> **上传资产 (Upload assets)**。
-2. 输入项目名称，直接拖入下载好的 `blogverse-pages-dist.zip` 或解压后的 `dist/` 文件夹。
-3. 若通过 GitHub 连接自动构建：构建命令填 `npm run build`，输出目录填 `dist`。
-
-### 2. 腾讯云部署（EdgeOne Pages / COS 静态网站）
-- **EdgeOne Pages**：进入腾讯云 EdgeOne 控制台 -> Pages / 静态托管 -> 创建项目 -> 选择 **直接上传产物**，上传解压后的 `dist/` 目录（或连接 GitHub 仓库，构建命令填 `npm run build`，输出目录 `dist`）。
-- **腾讯云 COS 对象存储**：
-  1. 创建「公有读私有写」标准存储桶。
-  2. 在 **基础配置 -> 静态网站** 中开启静态网站：默认首页 `index.html`，错误文档 `index.html`（或 `404.html`）。
-  3. 上传解压后的全部文件到存储桶根目录（或使用 `coscmd upload -r dist/ /`）。
-
-### 3. 阿里云部署（ESA Pages / OSS 静态托管）
-- **阿里云 ESA (Edge Security Acceleration)**：在 ESA 控制台创建 Pages 站点 -> 上传 `blogverse-pages-dist.zip` 或配置 Git 构建命令 `npm run build`、输出目录 `dist`。
-- **阿里云 OSS 对象存储**：
-  1. 新建公共读 Bucket。
-  2. 进入 **数据管理 -> 静态页面**，设置默认首页 `index.html`、默认 404 页 `404.html`（支持 SPA 路由）。
-  3. 在文件列表上传解压后的 `dist/` 全部文件，或执行 `ossutil cp -r dist/ oss://your-bucket-name/ --update`。
-
----
-
-## 四、后台绑定对象存储与 Cloudflare D1 数据库
-
-登录管理员后，可在 **「我的 -> 基础设施状态灯」** 中实时查看数据库与存储桶连接状态，并支持直接在页面绑定：
-- **对象存储（AWS SigV4 通用兼容）**：支持 Cloudflare R2、腾讯云 COS、阿里云 OSS、AWS S3、MinIO 等。绑定后文章配图与背景壁纸将直接上传至您的存储桶。
-- **Cloudflare D1 数据库（HTTP API）**：填写 `Account ID`、`Database ID` 与 `API Token`，系统将自动初始化 `articles` 与 `site_config` 表并实现跨设备真实云端持久化。
+- **Vercel**：仓库已内置 `vercel.json`，导入 GitHub 仓库后无需改动任何参数即可自动完成 `npm run build` 并部署 `dist/`。
+- **Netlify**：仓库已内置 `netlify.toml`（已锁定 Node 22 与 SPA 路由回退），导入 GitHub 仓库即可直接构建上线。

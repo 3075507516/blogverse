@@ -1,4 +1,4 @@
-name: Build Static Pages Bundle & Deploy
+name: Deploy GitHub Pages & Build Cloud Pages Bundle
 
 on:
   push:
@@ -9,6 +9,10 @@ permissions:
   contents: read
   pages: write
   id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -21,41 +25,69 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: "npm"
 
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Build static web bundle
+      - name: Build root-path bundle (Cloudflare Pages / Tencent / Aliyun / Vercel)
         run: npm run build
         env:
+          VITE_BASE_URL: /
           VITE_PASSWORD: ${{ secrets.PASSWORD || '123456' }}
 
-      - name: Add SPA routing fallbacks for Cloudflare, Tencent & Aliyun Pages
+      - name: Prepare Cloudflare / Tencent / Aliyun SPA fallbacks
         run: |
           cp dist/index.html dist/404.html
           echo "/* /index.html 200" > dist/_redirects
 
-      - name: Upload downloadable Pages ZIP artifact
+      - name: Upload downloadable root Pages ZIP artifact
         uses: actions/upload-artifact@v4
         with:
           name: blogverse-pages-dist
           path: dist/
           retention-days: 30
 
+      - name: Detect GitHub Pages base path
+        id: pages
+        continue-on-error: true
+        uses: actions/configure-pages@v5
+
+      - name: Build GitHub Pages subpath bundle
+        run: |
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          DETECTED_BASE="${{ steps.pages.outputs.base_path }}"
+          if [ -n "$DETECTED_BASE" ]; then
+            TARGET_BASE="${DETECTED_BASE}/"
+          elif [[ "$REPO_NAME" == *.github.io ]]; then
+            TARGET_BASE="/"
+          else
+            TARGET_BASE="/${REPO_NAME}/"
+          fi
+          echo "Using GitHub Pages VITE_BASE_URL=${TARGET_BASE}"
+          VITE_BASE_URL="${TARGET_BASE}" npm run build
+          rm -rf dist-gh
+          cp -r dist dist-gh
+          cp dist-gh/index.html dist-gh/404.html
+          touch dist-gh/.nojekyll
+        env:
+          VITE_PASSWORD: ${{ secrets.PASSWORD || '123456' }}
+
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: ./dist
+          path: ./dist-gh
 
-      - name: Print Pages Upload Guide
+      - name: Print GitHub & Cloudflare Pages Guide
         run: |
           {
-            echo "## 静态 Pages 产物已生成"
-            echo "可在当前 Workflow Run 页面底部的 **Artifacts** 下载 \`blogverse-pages-dist\` 压缩包，直接上传至："
-            echo "- Cloudflare Pages (Direct Upload)"
-            echo "- 腾讯云 EdgeOne Pages / COS 静态网站"
-            echo "- 阿里云 ESA Pages / OSS 静态页面"
+            echo "## BlogVerse Pages 部署产物已生成"
+            echo ""
+            echo "### 1. GitHub Pages"
+            echo "- 在仓库 **Settings → Pages → Source** 选择 **GitHub Actions**，工作流将自动完成部署（已自动适配二级子路径与 SPA 路由 \`404.html\`）。"
+            echo ""
+            echo "### 2. Cloudflare Pages / 腾讯云 / 阿里云直接上传"
+            echo "- 在当前 Run 页面底部 **Artifacts** 下载 \`blogverse-pages-dist\` 压缩包。"
+            echo "- 若在 Cloudflare Pages 关联 Git 仓库自动拉取构建：Build command 填 \`npm run build\`，Output directory 填 \`dist\`，Node 版本已通过 \`.node-version\` 自动锁定为 22。"
           } >> "$GITHUB_STEP_SUMMARY"
 
   deploy:

@@ -114,7 +114,7 @@ export function ProfilePage() {
   const [showBucketModal, setShowBucketModal] = useState(false);
   const [showDbModal, setShowDbModal] = useState(false);
   const [showPagesGuideModal, setShowPagesGuideModal] = useState(false);
-  const [guideTab, setGuideTab] = useState<"cf" | "tencent" | "aliyun" | "docker">("cf");
+  const [guideTab, setGuideTab] = useState<"github" | "cf" | "tencent" | "aliyun" | "docker">("github");
 
   const [inputPassword, setInputPassword] = useState("");
   const [loginError, setLoginError] = useState("");
@@ -209,8 +209,9 @@ export function ProfilePage() {
     setZipMsg("");
     try {
       const res = await fetch("/api/pages/bundle");
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+      const ctype = res.headers.get("content-type") || "";
+      if (!res.ok || !ctype.includes("application/zip")) {
+        throw new Error("Static host active: download blogverse-pages-dist from GitHub Actions Artifacts or run npm run build");
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -1412,6 +1413,7 @@ export function ProfilePage() {
         >
           <div className="flex flex-wrap gap-1.5 mb-3">
             {[
+              { id: "github" as const, label: "GitHub Pages" },
               { id: "cf" as const, label: "Cloudflare Pages" },
               { id: "tencent" as const, label: "腾讯云 EdgeOne/COS" },
               { id: "aliyun" as const, label: "阿里云 ESA/OSS" },
@@ -1434,16 +1436,27 @@ export function ProfilePage() {
           </div>
 
           <div
-            className="text-[12px] leading-[20px] p-3 rounded-xl space-y-2 max-h-[320px] overflow-y-auto"
+            className="text-[12px] leading-[20px] p-3 rounded-xl space-y-2 max-h-[340px] overflow-y-auto"
             style={{ backgroundColor: theme.background, color: theme.text }}
           >
-            {guideTab === "cf" ? (
+            {guideTab === "github" ? (
               <>
-                <p className="font-extrabold">Cloudflare Pages 直接上传部署：</p>
-                <p>1. 点击「{t("downloadPagesZipBtn")}」获得含 <code>index.html</code>、<code>404.html</code> 与 <code>_redirects</code> 的完整静态压缩包。</p>
-                <p>2. 进入 Cloudflare Dashboard → Workers &amp; Pages → 创建 → Pages → 上传资产 (Upload assets)。</p>
-                <p>3. 拖入压缩包或解压后的文件夹，点击「部署站点」即可上线。</p>
-                <p className="opacity-80">若使用 Git 自动构建：Build command 填 <code>npm run build</code>，Build output 填 <code>dist</code>。</p>
+                <p className="font-extrabold">GitHub Pages 全自动一键部署：</p>
+                <p>1. 将代码推送到 GitHub 仓库的 <code>main</code> 或 <code>master</code> 分支。</p>
+                <p>2. 打开仓库 <strong>Settings → Pages</strong>，将 <strong>Source</strong> 切换为 <strong>GitHub Actions</strong>。</p>
+                <p>3. 工作流 <code>.github/workflows/pages.yml</code> 会自动检测仓库子路径（<code>/&lt;repo&gt;/</code> 或自定义域名 <code>/</code>），构建并生成 <code>404.html</code> 与 <code>.nojekyll</code>，自动发布上线。</p>
+                <p className="opacity-80">同时在 Actions 运行页底部 Artifacts 会输出根路径 <code>blogverse-pages-dist</code> 压缩包，可直接下载上传至其他云厂商。</p>
+              </>
+            ) : guideTab === "cf" ? (
+              <>
+                <p className="font-extrabold">方式 A：Cloudflare Pages 关联 GitHub 自动拉取（已修复构建失败）：</p>
+                <p>1. 已移除冲突的旧版 <code>bun.lock</code>，并内置 <code>.node-version</code> (Node 22)、<code>wrangler.jsonc</code> 与 <code>functions/api/*</code> 边缘接口。</p>
+                <p>2. 在 CF 控制台 → Workers &amp; Pages → 创建 → 连接到 Git，构建参数填写：</p>
+                <p>• 构建命令 (Build command)：<code>npm run build</code></p>
+                <p>• 输出目录 (Build output)：<code>dist</code></p>
+                <p>• 环境变量（可选）：<code>PASSWORD=您的密码</code>；函数绑定（可选）：D1 变量名 <code>DB</code>，R2 变量名 <code>BUCKET</code>，KV 变量名 <code>KV</code>。</p>
+                <p className="font-extrabold pt-1">方式 B：Cloudflare Pages 直接上传压缩包：</p>
+                <p>点击下方「{t("downloadPagesZipBtn")}」，在 CF 控制台选择「上传资产 (Upload assets)」拖入 ZIP 即可。</p>
               </>
             ) : guideTab === "tencent" ? (
               <>

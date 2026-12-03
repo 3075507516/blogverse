@@ -6,7 +6,16 @@ import { defineConfig } from "vite";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+function normalizeBasePath(raw?: string): string {
+  if (!raw || raw.trim() === "" || raw.trim() === "/") return "/";
+  let base = raw.trim();
+  if (!base.startsWith("/")) base = `/${base}`;
+  if (!base.endsWith("/")) base = `${base}/`;
+  return base;
+}
+
 export default defineConfig({
+  base: normalizeBasePath(process.env.VITE_BASE_URL || process.env.EXPO_BASE_URL),
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {

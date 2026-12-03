@@ -1,22 +1,26 @@
-# 文字星球 (Blogverse) - 现代博客与创作平台
+# 文字星球 (Blogverse) - 全场景现代博客与创作平台
 
-一款以优雅阅读、轻量创作与多维视觉美学为核心的现代博客系统（Vite + React + Tailwind CSS + Express）。
+一款以优雅阅读、轻量创作与多维结构美学为核心的全栈/静态双模博客系统（Vite + React 19 + Tailwind CSS v4 + Express / Cloudflare Pages Functions）。
 
-## 核心功能
+## 核心特性
 
-1. **10 种结构设计风格**：宣纸墨韵、瑞士包豪斯、赛博霓虹、复古打字机、北欧莫兰迪、极夜纯黑、森林原木、日系胶片、商务藏青、梦幻极光。
-2. **4 种语言即时切换**：简体中文 (`zh-CN`)、繁體中文 (`zh-TW`)、English (`en-US`)、日本語 (`ja-JP`)。
-3. **全球实时网络时钟**：支持 8 大核心时区实时跳秒切换。
-4. **阅读、收藏与创作管理**：
-   - 发现页支持关键词搜索、专题筛选、继续阅读进度展示；
-   - 收藏页支持离线书签保存与重温；
-   - 管理员登录（默认口令 `123456`，可通过环境变量 `PASSWORD` / `VITE_PASSWORD` 配置）后可发布、编辑、删除文章、上传多图配图、修改站点名称与密码，以及同步数据至服务端内存接口 (`/api/sync`)。
+1. **10 种结构设计风格**：宣纸墨韵、瑞士包豪斯、赛博霓虹、复古打字机、北欧毛玻璃、极夜纯黑、森林原木、胶片拍立得、华尔街报刊、梦幻极光（差异化边框、圆角、阴影、毛玻璃与字体结构）。
+2. **9 种语言精细适配**：简体中文、繁體中文、English、हिन्दी（印地语）、العربية（阿拉伯语含 RTL 排版）、Deutsch、Français、한국어、Español。
+3. **手机 / 电脑一键切换**：手机模式提供触控友好的底部导航与大触控区；电脑模式提供顶部栏导航、多栏网格与双栏实时分屏编辑器。
+4. **真实基础设施状态灯与对象存储绑定**：设置区提供数据库与对象存储桶真实探测状态灯、页眉提供同步状态指示灯，支持后台绑定 Cloudflare R2 / 腾讯云 COS / 阿里云 OSS / AWS S3 与 Cloudflare D1。
+5. **全平台即刻部署**：
+   - **GitHub Pages**：推送即自动部署，自动适配子路径与 `404.html` 路由。
+   - **Cloudflare Pages**：支持 Git 自动拉取构建（内置 `/functions/api/*` 与 D1/R2/KV 绑定）及 ZIP 上传部署。
+   - **腾讯云 / 阿里云 / Vercel / Netlify**：支持应用内一键下载 `blogverse-pages-dist.zip` 上传部署。
+   - **Docker / ClawCloud (Cloady) / 独角鲸云 VPS**：内置多架构 `Dockerfile`、`docker-compose.yml` 与 GitHub Actions 自动镜像构建。
 
-## 本地运行
+## 本地开发与构建
 
 ```bash
 npm install
-npm run dev       # 启动 Express + Vite 服务（端口 3000）
-npm run build     # 构建生产静态资源至 dist/
-npm run start     # 生产模式运行
+npm run dev       # 启动 Express + Vite 全栈服务（端口 3000）
+npm run build     # 构建生产静态产物至 dist/
+npm run start     # 生产模式启动服务
 ```
+
+详细多平台上线指南请参阅 [DEPLOYMENT.md](./DEPLOYMENT.md)。

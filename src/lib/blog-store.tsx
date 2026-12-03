@@ -237,7 +237,8 @@ export function BlogProvider({ children }: { children: ReactNode }) {
     setInfraStatus((prev) => ({ ...prev, loading: true }));
     try {
       const res = await fetch("/api/status");
-      if (res.ok) {
+      const contentType = res.headers.get("content-type") || "";
+      if (res.ok && contentType.includes("application/json")) {
         const json = await res.json();
         if (json.ok) {
           setInfraStatus({
@@ -249,7 +250,22 @@ export function BlogProvider({ children }: { children: ReactNode }) {
           return;
         }
       }
-      setInfraStatus((prev) => ({ ...prev, loading: false, lastCheckedAt: Date.now() }));
+      setInfraStatus({
+        loading: false,
+        lastCheckedAt: Date.now(),
+        database: {
+          configured: false,
+          connected: false,
+          provider: "Static SPA",
+          label: "Static deployment (browser local persistence)",
+        },
+        bucket: {
+          configured: false,
+          connected: false,
+          provider: "Static SPA",
+          label: "Connect Node server or Cloudflare R2 binding for bucket storage",
+        },
+      });
     } catch {
       setInfraStatus({
         loading: false,
@@ -364,9 +380,13 @@ export function BlogProvider({ children }: { children: ReactNode }) {
 
     // Probe initial sync state from backend quietly
     void fetch("/api/sync")
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) =>
+        r.ok && (r.headers.get("content-type") || "").includes("application/json")
+          ? r.json()
+          : null,
+      )
       .then((json) => {
-        if (json && json.ok && (json.source === "d1" || json.source === "file")) {
+        if (json && json.ok && (json.source === "d1" || json.source === "file" || json.source === "kv")) {
           setSyncStatus("success");
         }
       })
@@ -587,8 +607,11 @@ export function BlogProvider({ children }: { children: ReactNode }) {
     setSyncMessage(t("syncingMsg"));
     try {
       const getRes = await fetch("/api/sync");
-      if (!getRes.ok) {
-        throw new Error(`HTTP ${getRes.status}`);
+      const getType = getRes.headers.get("content-type") || "";
+      if (!getRes.ok || !getType.includes("application/json")) {
+        setSyncStatus("idle");
+        setSyncMessage(t("syncLightLocal"));
+        return false;
       }
       const getJson = await getRes.json();
       if (getJson.ok) {

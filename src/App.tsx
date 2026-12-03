@@ -17,11 +17,26 @@ interface RouteState {
   editId?: string;
 }
 
+const APP_BASE = (import.meta.env.BASE_URL || "/").replace(/\/+$/, "");
+
+function stripAppBase(pathname: string): string {
+  if (APP_BASE && pathname.startsWith(APP_BASE)) {
+    const rest = pathname.slice(APP_BASE.length);
+    return rest.startsWith("/") ? rest : `/${rest}`;
+  }
+  return pathname || "/";
+}
+
+function withAppBase(routePath: string): string {
+  if (!APP_BASE) return routePath;
+  return `${APP_BASE}${routePath === "/" ? "/" : routePath}`;
+}
+
 function parseRouteFromLocation(): RouteState {
   if (typeof window === "undefined") {
     return { view: "tab", tab: "discover" };
   }
-  const path = window.location.pathname;
+  const path = stripAppBase(window.location.pathname);
   const searchParams = new URLSearchParams(window.location.search);
 
   if (path.startsWith("/article/")) {
@@ -44,14 +59,16 @@ function parseRouteFromLocation(): RouteState {
 
 function buildUrlForRoute(route: RouteState): string {
   if (route.view === "article" && route.articleId) {
-    return `/article/${encodeURIComponent(route.articleId)}`;
+    return withAppBase(`/article/${encodeURIComponent(route.articleId)}`);
   }
-  if (route.tab === "saved") return "/saved";
+  if (route.tab === "saved") return withAppBase("/saved");
   if (route.tab === "write") {
-    return route.editId ? `/write?editId=${encodeURIComponent(route.editId)}` : "/write";
+    return withAppBase(
+      route.editId ? `/write?editId=${encodeURIComponent(route.editId)}` : "/write",
+    );
   }
-  if (route.tab === "profile") return "/profile";
-  return "/";
+  if (route.tab === "profile") return withAppBase("/profile");
+  return withAppBase("/");
 }
 
 function BlogAppShell() {

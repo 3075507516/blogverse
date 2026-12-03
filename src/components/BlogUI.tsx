@@ -7,9 +7,11 @@ export function BrandMark({ compact = false }: { compact?: boolean }) {
   const { userAvatar, siteName, theme } = useBlogStore();
   const sizeClass = compact ? "w-8 h-8" : "w-10 h-10";
 
+  const defaultIcon = `${import.meta.env.BASE_URL}icon.png`;
+
   return (
     <img
-      src={userAvatar || "/icon.png"}
+      src={userAvatar || defaultIcon}
       alt={siteName}
       className={`${sizeClass} object-cover shrink-0`}
       style={{
