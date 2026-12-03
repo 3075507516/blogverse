@@ -1449,10 +1449,10 @@ export function ProfilePage() {
               </>
             ) : guideTab === "cf" ? (
               <>
-                <p className="font-extrabold">方式 A：Cloudflare Pages 关联 GitHub 自动拉取（已修复构建失败）：</p>
-                <p>1. 已移除冲突的旧版 <code>bun.lock</code>，并内置 <code>.node-version</code> (Node 22)、<code>wrangler.jsonc</code> 与 <code>functions/api/*</code> 边缘接口。</p>
+                <p className="font-extrabold">方式 A：Cloudflare Pages 关联 GitHub 自动拉取（已彻底修复锁文件报错）：</p>
+                <p>1. 已用 <code>pnpm@10.11.1</code> 重新生成匹配新版依赖的 <code>pnpm-lock.yaml</code> 与 <code>package-lock.json</code>，并配置 <code>.npmrc</code>、<code>.node-version</code> (Node 22)、<code>wrangler.jsonc</code> 与 <code>functions/api/*</code>，彻底解决 <code>ERR_PNPM_OUTDATED_LOCKFILE</code>（推送 GitHub 时请一并提交锁文件覆盖旧版）。</p>
                 <p>2. 在 CF 控制台 → Workers &amp; Pages → 创建 → 连接到 Git，构建参数填写：</p>
-                <p>• 构建命令 (Build command)：<code>npm run build</code></p>
+                <p>• 构建命令 (Build command)：<code>npm run build</code>（兼容 <code>pnpm build</code> / <code>pnpm build:web</code>）</p>
                 <p>• 输出目录 (Build output)：<code>dist</code></p>
                 <p>• 环境变量（可选）：<code>PASSWORD=您的密码</code>；函数绑定（可选）：D1 变量名 <code>DB</code>，R2 变量名 <code>BUCKET</code>，KV 变量名 <code>KV</code>。</p>
                 <p className="font-extrabold pt-1">方式 B：Cloudflare Pages 直接上传压缩包：</p>

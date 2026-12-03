@@ -25,15 +25,17 @@
 ## 二、Cloudflare Pages 部署指南（已彻底修复拉取/构建失败）
 
 ### 为什么此前在 CF 拉取 GitHub 构建 Pages 会失败？已全部修复：
-1. **移除冲突的旧 `bun.lock`**：旧模板遗留的 `bun.lock` 会触发 Cloudflare Pages 自动运行 `bun install --frozen-lockfile`，导致与新版 `package.json` 冲突报错；现已删除并统一为标准 `npm`。
-2. **锁定 Node 22 环境**：已添加 `.node-version`、`.nvmrc` 与 `package.json` `engines` 字段，确保 CF 构建机自动启用 Node 22（不再因默认旧 Node 版本报错）。
-3. **清理无效绑定配置**：提供干净的 `wrangler.jsonc`（仅指定 `pages_build_output_dir: "./dist"`），不硬编码不存在的 D1/R2 ID，拉取构建零报错。
-4. **内置无依赖 Pages Functions (`/functions/api/*`)**：直接支持 `/api/health`、`/api/status`、`/api/auth`、`/api/sync` 与 `/api/upload`。
+1. **同步更新 `pnpm-lock.yaml` 与 `package-lock.json`（解决 `ERR_PNPM_OUTDATED_LOCKFILE`）**：Cloudflare Pages 构建机默认检测到仓库中的 `pnpm-lock.yaml` 并执行 `pnpm install`（CI 模式下默认强制校验锁文件）。现已使用与 CF 一致的 `pnpm@10.11.1` 重新生成完全匹配当前 `package.json` 的 `pnpm-lock.yaml` 与 `package-lock.json`，并对齐 `@types/react` 版本解决 peer 依赖冲突，同时新增 `.npmrc`（设置 `frozen-lockfile=false`、`auto-install-peers=true`）双保险兜底。
+2. **兼容 `npm run build` 与 `pnpm build:web`**：在 `package.json` 同时提供 `build` 与 `build:web`（均执行 `vite build`），无论 CF 后台保留旧版命令还是新命令都能一次成功。
+3. **锁定 Node 22 环境**：已添加 `.node-version`、`.nvmrc` 与 `package.json` `engines` 字段，确保 CF 构建机自动启用 Node 22。
+4. **干净的 `wrangler.jsonc` 与内置边缘接口 (`/functions/api/*`)**：`wrangler.jsonc` 仅声明 `pages_build_output_dir: "./dist"`，不硬编码不存在的 D1/R2 ID，拉取构建零报错；内置 `/api/health`、`/api/status`、`/api/auth`、`/api/sync` 与 `/api/upload`。
+
+> **提示**：如果您是通过手动复制/推送代码到 GitHub 的方式更新仓库，请务必将根目录的新版 `pnpm-lock.yaml`、`package-lock.json`、`package.json` 与 `.npmrc` 一并提交覆盖到 GitHub，否则远端残留的旧版 `pnpm-lock.yaml` 仍会触发校验失败。
 
 ### 方式 A：Cloudflare Pages 关联 GitHub 自动拉取构建
 1. 登录 [Cloudflare Dashboard](https://dash.cloudflare.com/) → **Workers 和 Pages** → **创建** → **Pages** → **连接到 Git**。
 2. 选择您的 GitHub 仓库，配置构建参数：
-   - **构建命令 (Build command)**：`npm run build`
+   - **构建命令 (Build command)**：`npm run build`（或 `pnpm build` / `pnpm build:web`）
    - **构建输出目录 (Build output directory)**：`dist`
    - **环境变量（可选）**：`PASSWORD=您的管理员密码`（默认 `123456`）
 3. 点击 **保存并部署**，即可自动拉取并成功上线。
