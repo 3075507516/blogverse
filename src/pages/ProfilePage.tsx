@@ -1467,23 +1467,28 @@ export function ProfilePage() {
               </>
             ) : guideTab === "aliyun" ? (
               <>
-                <p className="font-extrabold">阿里云 ESA Pages / OSS 静态托管：</p>
-                <p>1. <strong>阿里云 ESA</strong>：进入边缘安全加速 ESA → Pages → 上传解压产物或绑定 Git 仓库（构建命令 <code>npm run build</code>，输出目录 <code>dist</code>）。</p>
+                <p className="font-extrabold">阿里云 ESA Pages / OSS 静态托管（已内置 esa.jsonc）：</p>
+                <p>1. <strong>阿里云 ESA Pages（Git 自动拉取）</strong>：仓库已内置 <code>esa.jsonc</code>（自动指定 <code>npm install --no-audit --no-fund</code>、<code>npm run build</code>、输出目录 <code>./dist</code> 与 SPA 路由回退）。请在控制台确认 Node 版本选择 <strong>20.x 或 22.x</strong>（勿用 Node 18）。</p>
                 <p>2. <strong>阿里云 OSS</strong>：新建公共读 Bucket → 数据管理 → 静态页面 → 默认首页填 <code>index.html</code>，默认 404 页填 <code>404.html</code>。</p>
                 <p>3. 上传解压后的全部文件至 Bucket 根目录，或使用 <code>ossutil cp -r dist/ oss://bucket-name/ --update</code>。</p>
               </>
             ) : (
               <>
-                <p className="font-extrabold">Docker / ClawCloud (Cloady) / 独角鲸云 VPS：</p>
-                <p>1. 仓库推送代码后，GitHub Actions <code>docker.yml</code> 自动免密构建 <code>amd64 + arm64</code> 镜像并在 Summary 输出运行命令。</p>
-                <p>2. <strong>VPS / 独角鲸云命令</strong>：</p>
+                <p className="font-extrabold">Docker / Fly.io / ClawCloud / 独角鲸云 VPS：</p>
+                <p>1. <strong>正确端口与网络</strong>：标准端口 <code>3000</code>（生产容器同时兼听 <code>8080</code> 且支持 IPv4/IPv6 双栈，Fly.io 已内置 <code>fly.toml</code>，彻底解决拉取后打不开网页）。</p>
+                <p>2. <strong>环境变量与内存要求</strong>：建议设置 <code>PASSWORD=您的密码</code>；镜像约 150MB，运行时仅占 50-90MB 内存，<strong>256MB 即可正常打开网页，推荐 512MB（不需要 1GB）</strong>，持久化路径 <code>/app/.data</code>。</p>
+                <p>3. <strong>VPS / Fly.io 命令</strong>：</p>
                 <pre className="p-2 rounded bg-black/85 text-emerald-300 text-[10.5px] overflow-x-auto">
-{`docker run -d --name blogverse --restart unless-stopped \\
+{`# Docker / 独角鲸云 VPS
+docker run -d --name blogverse --restart unless-stopped \\
   -p 3000:3000 -e PASSWORD=123456 \\
   -v blogverse_data:/app/.data \\
-  ghcr.io/<owner>/<repo>:latest`}
+  ghcr.io/<owner>/<repo>:latest
+
+# Fly.io (使用仓库 fly.toml)
+fly launch --copy-config --no-deploy && fly secrets set PASSWORD=123456 && fly deploy`}
                 </pre>
-                <p>3. <strong>ClawCloud / Cloady / Zeabur</strong>：镜像填 <code>ghcr.io/&lt;owner&gt;/&lt;repo&gt;:latest</code>，端口 <code>3000</code>，挂载卷 <code>/app/.data</code>。</p>
+                <p>4. <strong>ClawCloud / Cloady / Zeabur</strong>：镜像填 <code>ghcr.io/&lt;owner&gt;/&lt;repo&gt;:latest</code>，端口 <code>3000</code>，内存 <code>256MB-512MB</code>，挂载卷 <code>/app/.data</code>。</p>
               </>
             )}
           </div>

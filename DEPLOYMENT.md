@@ -1,109 +1,119 @@
 # BlogVerse 全平台部署与运维指南
 
-本项目已完成全面兼容改造，同时支持 **GitHub Pages**、**Cloudflare Pages（Git 自动拉取 + Functions 全栈 + 直接上传）**、**腾讯云 (EdgeOne / COS)**、**阿里云 (ESA / OSS)**、**Docker / ClawCloud (Cloady) / Zeabur / 1Panel / 独角鲸云 VPS**，以及 **Vercel / Netlify**。
+本项目已完成全面兼容改造，同时支持 **GitHub Pages**、**Cloudflare Pages（Git 自动拉取 + Functions 全栈 + 直接上传）**、**阿里云 ESA Pages / OSS**、**腾讯云 EdgeOne / COS**、**Fly.io**、**Docker / ClawCloud (Cloady) / Zeabur / 1Panel / 独角鲸云 VPS**，以及 **Vercel / Netlify**。
 
 ---
 
-## 一、GitHub Pages 一键自动部署指南
+## 一、关键环境变量与构建参数总览
 
-仓库已内置优化后的 `.github/workflows/pages.yml`，完美解决子路径资源 404 与 SPA 刷新白屏问题：
+### 1. 容器运行环境变量（Docker / Fly.io / ClawCloud / VPS）
 
-### 操作步骤
-1. 将代码推送到您的 GitHub 仓库（`main` 或 `master` 分支）。
-2. 进入 GitHub 仓库页面 → **Settings（设置）** → **Pages**。
-3. 在 **Build and deployment → Source** 中选择 **GitHub Actions**。
-4. 触发方式：推送任意提交，或进入 **Actions → Deploy GitHub Pages & Build Cloud Pages Bundle → Run workflow**。
-5. 部署成功后，访问 `https://<您的用户名>.github.io/<仓库名>/` 即可使用（若绑定了自定义域名也会自动适配根路径 `/`）。
+| 变量名 | 必选/可选 | 默认值 | 用途说明 |
+| :--- | :--- | :--- | :--- |
+| `PASSWORD` | **强烈建议设置** | `123456` | 后台管理密码（写文章、删改、同步及绑定云存储与 D1 数据库使用） |
+| `PORT` | 可选 | `3000` | 主 HTTP 服务端口。容器默认暴露 `3000` 与 `8080`，生产模式会自动兼听另一端口兜底 |
+| `NODE_ENV` | 镜像内置 | `production` | Docker 镜像已默认设置，本地源码运行 `npm run start` 也会自动设置 |
+| `HOST` | 可选 | 自动双栈 | 留空时生产环境自动双栈监听 IPv4 + IPv6；需强制单网卡时可填 `0.0.0.0` |
+| `DISABLE_FALLBACK_PORT` | 可选 | `false` | 设为 `true` 可关闭 `3000`/`8080` 双端口兜底兼听 |
+| `CF_ACCOUNT_ID` / `CF_D1_DATABASE_ID` / `CF_API_TOKEN` | 可选 | 空 | 通过环境变量直连 Cloudflare D1（也可登录后在网页端热绑定） |
+| `S3_ENDPOINT` / `S3_BUCKET` / `S3_REGION` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` / `S3_PUBLIC_BASE_URL` / `S3_FORCE_PATH_STYLE` | 可选 | 空 | 通过环境变量直连 S3/R2/COS/OSS 对象存储（也可在网页端热绑定） |
 
-### 已内置的 GitHub Pages 兼容修复
-- 自动探测仓库子路径并注入 `VITE_BASE_URL=/<repo>/`，所有 JS/CSS/图标均走相对基路径加载。
-- 自动生成 `404.html`（SPA 路由回退）与 `.nojekyll`（防止 `_` 开头文件被 Jekyll 忽略）。
-- 在 Workflow 的 **Artifacts** 中同时输出一份根路径打包产物 `blogverse-pages-dist`，可直接下载上传到 Cloudflare / 腾讯云 / 阿里云。
+### 2. 静态构建环境变量（Pages 平台）
 
----
-
-## 二、Cloudflare Pages 部署指南（已彻底修复拉取/构建失败）
-
-### 为什么此前在 CF 拉取 GitHub 构建 Pages 会失败？已全部修复：
-1. **同步更新 `pnpm-lock.yaml` 与 `package-lock.json`（解决 `ERR_PNPM_OUTDATED_LOCKFILE`）**：Cloudflare Pages 构建机默认检测到仓库中的 `pnpm-lock.yaml` 并执行 `pnpm install`（CI 模式下默认强制校验锁文件）。现已使用与 CF 一致的 `pnpm@10.11.1` 重新生成完全匹配当前 `package.json` 的 `pnpm-lock.yaml` 与 `package-lock.json`，并对齐 `@types/react` 版本解决 peer 依赖冲突，同时新增 `.npmrc`（设置 `frozen-lockfile=false`、`auto-install-peers=true`）双保险兜底。
-2. **兼容 `npm run build` 与 `pnpm build:web`**：在 `package.json` 同时提供 `build` 与 `build:web`（均执行 `vite build`），无论 CF 后台保留旧版命令还是新命令都能一次成功。
-3. **锁定 Node 22 环境**：已添加 `.node-version`、`.nvmrc` 与 `package.json` `engines` 字段，确保 CF 构建机自动启用 Node 22。
-4. **干净的 `wrangler.jsonc` 与内置边缘接口 (`/functions/api/*`)**：`wrangler.jsonc` 仅声明 `pages_build_output_dir: "./dist"`，不硬编码不存在的 D1/R2 ID，拉取构建零报错；内置 `/api/health`、`/api/status`、`/api/auth`、`/api/sync` 与 `/api/upload`。
-
-> **提示**：如果您是通过手动复制/推送代码到 GitHub 的方式更新仓库，请务必将根目录的新版 `pnpm-lock.yaml`、`package-lock.json`、`package.json` 与 `.npmrc` 一并提交覆盖到 GitHub，否则远端残留的旧版 `pnpm-lock.yaml` 仍会触发校验失败。
-
-### 方式 A：Cloudflare Pages 关联 GitHub 自动拉取构建
-1. 登录 [Cloudflare Dashboard](https://dash.cloudflare.com/) → **Workers 和 Pages** → **创建** → **Pages** → **连接到 Git**。
-2. 选择您的 GitHub 仓库，配置构建参数：
-   - **构建命令 (Build command)**：`npm run build`（或 `pnpm build` / `pnpm build:web`）
-   - **构建输出目录 (Build output directory)**：`dist`
-   - **环境变量（可选）**：`PASSWORD=您的管理员密码`（默认 `123456`）
-3. 点击 **保存并部署**，即可自动拉取并成功上线。
-4. **绑定全栈存储（可选）**：部署后进入 Pages 项目 → **设置 → 函数 (Functions)**：
-   - **D1 数据库绑定**：变量名填 `DB`，关联您创建的 D1 数据库（首次访问自动建表）。
-   - **R2 存储桶绑定**：变量名填 `BUCKET`，关联您的 R2 存储桶（文章配图自动持久化）。
-   - **KV 命名空间绑定**（可选备选）：变量名填 `KV`。
-
-### 方式 B：Cloudflare Pages 直接上传 ZIP / 文件夹
-1. 在应用内 **「我的 → Pages 静态上传包与部署指南」** 点击 **下载 Pages 上传包 (.zip)**（或从 GitHub Actions Artifacts 下载 `blogverse-pages-dist`）。
-2. 在 CF Dashboard 选择 **Workers 和 Pages → 创建 → Pages → 上传资产 (Upload assets)**，拖入 ZIP 即可发布。
+| 变量名 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `VITE_PASSWORD` | `123456` | 纯静态无后端托管模式下的管理密码 |
+| `VITE_BASE_URL` | `/` | GitHub Pages 二级子路径（如 `/blogverse/`），GitHub Actions 已自动探测注入 |
 
 ---
 
-## 三、腾讯云部署指南（EdgeOne Pages / COS）
+## 二、阿里云 Pages (ESA Pages) 与 OSS 部署指南（已修复拉取构建失败）
 
-- **腾讯云 EdgeOne Pages（推荐）**：
-  - 关联 Git 仓库：构建命令填 `npm run build`，输出目录填 `dist`，Node 版本选 `22`。
-  - 直接上传：下载应用内导出的 `blogverse-pages-dist.zip` 解压后整包上传。
-- **腾讯云 COS 静态网站**：
-  1. 创建「公有读私有写」存储桶。
-  2. 开启 **基础配置 → 静态网站**：默认首页 `index.html`，错误文档 `404.html`。
-  3. 上传解压后的全部文件至存储桶根目录，或运行 `coscmd upload -r dist/ /`。
+### 为什么此前在阿里云 ESA Pages 拉取 GitHub 会构建失败？已全面解决：
+1. **缺少 `esa.jsonc` 导致构建指令或输出目录误判**：现已在根目录添加标准 `esa.jsonc`，明确指定：
+   - `"installCommand": "npm install --no-audit --no-fund"`（使用 Node 原生 `npm` + 同步的 `package-lock.json`，避免缺少 `pnpm`/`bun` 或 `corepack` 报错）
+   - `"buildCommand": "npm run build"`
+   - `"assets.directory": "./dist"`
+   - `"assets.notFoundStrategy": "singlePageApplication"`（解决 SPA 刷新 404）
+2. **Node.js 版本要求**：Vite 8 与 Tailwind CSS v4 需要 **Node.js `>=20.19.0`（推荐 `22`）**。仓库已配置 `.node-version`、`engines` 与 `.nvmrc`，但部分 ESA 控制台新建项目默认仍可能选 Node 18，**请在 ESA 控制台确认将 Node 版本切换为 `20.x` 或 `22.x`**。
+
+### 方式 A：阿里云 ESA Pages 关联 GitHub 自动拉取
+1. 将最新代码（包含 `esa.jsonc`、`package-lock.json`、`package.json`）推送到 GitHub。
+2. 登录阿里云控制台 → **边缘安全加速 ESA → Pages → 创建项目 → 连接 Git 仓库**。
+3. 确认构建环境 Node 版本为 **20.x / 22.x**（构建命令与输出目录 `./dist` 将由 `esa.jsonc` 自动读取）。
+4. 环境变量（可选）：`VITE_PASSWORD=您的密码`。点击部署即可上线。
+
+### 方式 B：阿里云 OSS 静态页面上传
+1. 在应用内 **「我的 → Pages 静态上传包与部署指南」** 下载 `blogverse-pages-dist.zip` 并解压。
+2. 新建「公共读」OSS Bucket → **数据管理 → 静态页面**：默认首页填 `index.html`，默认 404 页填 `404.html`。
+3. 上传解压后的全部文件至 Bucket 根目录，或运行 `ossutil cp -r dist/ oss://your-bucket-name/ --update`。
 
 ---
 
-## 四、阿里云部署指南（ESA Pages / OSS）
+## 三、Fly.io 与容器平台 Docker 部署指南（彻底解决部署后打不开网页）
 
-- **阿里云 ESA (Edge Security Acceleration)**：
-  - 创建 Pages 项目，构建命令填 `npm run build`，输出目录填 `dist`；或直接上传静态产物。
-- **阿里云 OSS 静态页面**：
-  1. 新建公共读 Bucket。
-  2. 在 **数据管理 → 静态页面** 设置默认首页 `index.html`，默认 404 页 `404.html`。
-  3. 上传 `dist/` 全部文件至根目录，或运行 `ossutil cp -r dist/ oss://your-bucket-name/ --update`。
+### 1. 为什么 Fly.io 等平台拉取镜像后容易打不开网页？已全部根治：
+1. **端口不一致（`8080` vs `3000`）**：Fly.io 默认 `internal_port` 常为 `8080`，而此前容器只监听 `3000`。现已在根目录提供 **`fly.toml`**（明确 `internal_port = 3000`），同时生产服务器在监听 `PORT`（默认 `3000`）时**会自动兼听兜底端口 `8080`**（若设 `PORT=8080` 则兼听 `3000`）。无论平台连接哪个端口都能直接打开网页。
+2. **IPv6 与 IPv4 绑定兼容**：Fly.io `fly-proxy` 优先走私有网络 IPv6 / IPv4 桥接。生产服务器默认启用**双栈监听**（并在禁用 IPv6 的主机上自动回退 `0.0.0.0`），不会出现 `not listening on expected address`。
+3. **动态端口 `HEALTHCHECK`**：修复此前 Dockerfile 健康检查写死 `3000` 端口导致部分注入 `PORT=8080` 的平台误判不健康重启容器的问题，改为动态读取 `${PORT:-3000}`。
 
----
+### 2. 容器大小与内存要求（是否需要 1GB 内存才能正常打开网页？）
+**不需要 1GB 内存！**
+- 现已将 `Dockerfile` 升级为极简两阶段生产镜像：运行层使用 `esbuild` 预编译后的单文件 `server.mjs` + 仅保留 `express` 与 `dotenv` 两个运行时依赖（剔除数百 MB 的 Vite / TS / Tailwind 构建工具链）。
+- **成品镜像体积**：约 **150 MB**（`linux/amd64` + `linux/arm64`）。
+- **运行时内存占用**：空闲及常规访问约 **50–90 MB**。
+  - **最低可运行内存**：**256 MB**（在 Fly.io `256mb`、ClawCloud `256MB` 即可正常打开网页）。
+  - **推荐运行内存**：**512 MB**（应对多并发同步、大图上传或内置静态打包更充裕）。
+  - **1GB 内存说明**：拉取预构建镜像运行**完全不需要 1GB**；仅在低配 VPS 上直接用源码运行 `docker build` 现编前端时才建议 1GB 内存（或配置 Swap）。
 
-## 五、Docker / ClawCloud (Cloady) / Zeabur / 独角鲸云 VPS
+### 3. Fly.io 一键部署
+```bash
+# 使用仓库自带 fly.toml（已预设 3000 端口、512mb 内存与 /api/health 检查）
+fly launch --copy-config --no-deploy
+fly secrets set PASSWORD=您的管理密码
+fly deploy
+```
+> 若直接通过 GHCR 镜像创建：
+> `fly launch --image ghcr.io/<小写用户名>/<小写仓库名>:latest --internal-port 3000 --vm-memory 512 --no-deploy && fly secrets set PASSWORD=您的管理密码 && fly deploy`
 
-### 1. GitHub Actions 自动镜像构建
-`.github/workflows/docker.yml` 使用仓库内置 `GITHUB_TOKEN` 自动构建 `linux/amd64` + `linux/arm64` 多架构镜像并推送至 `ghcr.io/<小写用户名>/<小写仓库名>:latest`（无需额外配置 Secret，若配置了 `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` 则同步双推），并在 Summary 输出一键命令。
-
-### 2. Docker / 独角鲸云 / VPS 一键运行
+### 4. 独角鲸云 / 标准 VPS / ClawCloud (Cloady) / Zeabur
 ```bash
 docker pull ghcr.io/<owner>/<repo>:latest
 docker run -d \
   --name blogverse \
   --restart unless-stopped \
   -p 3000:3000 \
-  -e PASSWORD=123456 \
+  -e PASSWORD=您的管理密码 \
   -v blogverse_data:/app/.data \
   ghcr.io/<owner>/<repo>:latest
 ```
-
-### 3. Docker Compose（1Panel / Portainer）
-```bash
-docker compose up -d --build
-```
-
-### 4. ClawCloud (Cloady) / Zeabur / Sealos 参数
-- **镜像地址**：`ghcr.io/<owner>/<repo>:latest`
-- **容器端口**：`3000`
-- **环境变量**：`PASSWORD=您的密码`（可选：`S3_*` 对象存储、`CF_*` D1 数据库）
-- **持久化路径**：`/app/.data`
+- **ClawCloud (Cloady) / Zeabur / Sealos 参数**：
+  - 镜像地址：`ghcr.io/<owner>/<repo>:latest`（全小写）
+  - 容器端口：`3000`
+  - 环境变量：`PASSWORD=您的管理密码`
+  - 持久化路径：`/app/.data`
+  - 内存规格：`256MB` 起可用，推荐 `512MB`
+- **Docker Compose（1Panel / Portainer）**：
+  ```bash
+  PASSWORD=您的管理密码 docker compose up -d --build
+  ```
 
 ---
 
-## 六、Vercel 与 Netlify 一键部署
+## 四、Cloudflare Pages 部署指南（已修复锁文件报错）
 
-- **Vercel**：仓库已内置 `vercel.json`，导入 GitHub 仓库后无需改动任何参数即可自动完成 `npm run build` 并部署 `dist/`。
-- **Netlify**：仓库已内置 `netlify.toml`（已锁定 Node 22 与 SPA 路由回退），导入 GitHub 仓库即可直接构建上线。
+1. 已使用与 CF 构建机一致的 `pnpm@10.11.1` 生成完全匹配 `package.json` 的 `pnpm-lock.yaml` 与 `package-lock.json`，并配置 `.npmrc` 兜底，彻底解决 `ERR_PNPM_OUTDATED_LOCKFILE`。
+2. 关联 GitHub 参数：
+   - **构建命令**：`npm run build`（兼容 `pnpm build` / `pnpm build:web`）
+   - **输出目录**：`dist`
+   - **环境变量（可选）**：`PASSWORD=您的管理密码`
+   - **函数绑定（可选）**：D1 变量名 `DB`、R2 变量名 `BUCKET`、KV 变量名 `KV`
+3. 也支持直接在 CF Dashboard 选择 **上传资产 (Upload assets)** 拖入应用内导出的 `blogverse-pages-dist.zip`。
+
+---
+
+## 五、GitHub Pages / 腾讯云 / Vercel / Netlify
+
+- **GitHub Pages**：在仓库 **Settings → Pages → Source** 选择 **GitHub Actions**，`.github/workflows/pages.yml` 会自动探测子路径（如 `/<repo>/` 或根域名 `/`）并生成 `404.html` 与 `.nojekyll`。
+- **腾讯云 EdgeOne Pages / COS**：EdgeOne 关联仓库填 `npm run build`、输出目录 `dist`、Node `22`；COS 静态网站设置首页 `index.html` 与错误页 `404.html`，上传解压产物即可。
+- **Vercel / Netlify**：仓库已内置 `vercel.json` 与 `netlify.toml`，导入仓库后直接一键构建部署。

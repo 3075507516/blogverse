@@ -1,6 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import fs from "fs";
+import http from "http";
 import path from "path";
 import { fileURLToPath } from "url";
 
@@ -630,9 +631,58 @@ async function startServer() {
     });
   }
 
-  app.listen(port, "0.0.0.0", () => {
-    console.log(`[blogverse] listening on http://0.0.0.0:${port}`);
-  });
+  if (!isProd) {
+    app.listen(port, "0.0.0.0", () => {
+      console.log(`[blogverse] listening on http://0.0.0.0:${port}`);
+    });
+    return;
+  }
+
+  const bindHttpServer = (targetPort: number, isPrimary: boolean) => {
+    const server = http.createServer(app);
+    const explicitHost = process.env.HOST?.trim();
+
+    const onListening = () => {
+      console.log(
+        `[blogverse] ${isPrimary ? "primary" : "fallback"} server listening on port ${targetPort}`,
+      );
+    };
+
+    if (explicitHost) {
+      server.on("error", (err) => {
+        if (isPrimary) {
+          console.error(`[blogverse] failed to bind ${explicitHost}:${targetPort}:`, err);
+          process.exit(1);
+        }
+      });
+      server.listen(targetPort, explicitHost, onListening);
+      return;
+    }
+
+    let triedIpv4Fallback = false;
+    server.on("error", (err: NodeJS.ErrnoException) => {
+      if (!triedIpv4Fallback && (err.code === "EAFNOSUPPORT" || err.code === "EADDRNOTAVAIL")) {
+        triedIpv4Fallback = true;
+        server.listen(targetPort, "0.0.0.0", onListening);
+        return;
+      }
+      if (isPrimary) {
+        console.error(`[blogverse] failed to listen on port ${targetPort}:`, err);
+        process.exit(1);
+      }
+    });
+
+    server.listen(targetPort, onListening);
+  };
+
+  bindHttpServer(port, true);
+
+  if (process.env.DISABLE_FALLBACK_PORT !== "true") {
+    const fallbackPort = port === 8080 ? 3000 : 8080;
+    if (fallbackPort !== port) {
+      bindHttpServer(fallbackPort, false);
+    }
+  }
 }
 
 startServer().catch((err) => {

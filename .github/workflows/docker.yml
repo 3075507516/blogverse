@@ -92,9 +92,16 @@ jobs:
             echo "  ${IMAGE}"
             echo '```'
             echo ""
-            echo "### 2. ClawCloud (Cloady) / Zeabur / Sealos 容器参数"
+            echo "### 2. Fly.io 一键部署（无需 1GB 内存，256MB-512MB 即可）"
+            echo '```bash'
+            echo "fly launch --image ${IMAGE} --internal-port 3000 --vm-memory 512 --no-deploy"
+            echo "fly secrets set PASSWORD=您的管理密码"
+            echo "fly deploy"
+            echo '```'
+            echo ""
+            echo "### 3. ClawCloud (Cloady) / Zeabur / Sealos 容器参数"
             echo "- **镜像地址 (Image)**: \`${IMAGE}\`"
-            echo "- **容器端口 (Container Port)**: \`3000\`"
-            echo "- **环境变量 (Env)**: \`PASSWORD=您的管理员密码\`"
-            echo "- **持久化挂载路径 (Mount Path)**: \`/app/.data\`"
+            echo "- **容器端口 (Container Port)**: \`3000\`（生产容器同时自动兼听 \`8080\` 兜底，支持 IPv4/IPv6 双栈）"
+            echo "- **关键变量 (Env)**: \`PASSWORD=您的管理员密码\`（可选：\`PORT=3000\`）"
+            echo "- **容器配置建议**: 运行内存仅需 **256MB–512MB**（不需要 1GB）；持久化挂载路径 \`/app/.data\`"
           } >> "$GITHUB_STEP_SUMMARY"
