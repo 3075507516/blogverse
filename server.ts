@@ -8,13 +8,20 @@ import { fileURLToPath } from "url";
 import {
   collectDirectoryEntries,
   createZipBuffer,
-  d1Query,
-  ensureD1Tables,
+  type DatabaseProviderType,
   type D1DatabaseConfig,
+  ensureD1Tables,
+  ensureExternalDatabaseTables,
+  type ExternalDatabaseConfig,
+  getDatabaseMaskedSummary,
+  getDatabaseProviderDisplayName,
   type ObjectStorageConfig,
   type PersistedBackendConfig,
+  resolveEffectiveDatabaseConfig,
   s3Request,
-  testD1Connection,
+  syncReadFromExternalDatabase,
+  syncWriteToExternalDatabase,
+  testExternalDatabaseConnection,
   testObjectStorageConnection,
 } from "./server-lib.js";
 
@@ -54,17 +61,51 @@ function loadBackendConfig(): PersistedBackendConfig {
     };
   }
 
-  if (
-    !fileCfg.d1Database &&
-    process.env.CF_ACCOUNT_ID &&
-    process.env.CF_D1_DATABASE_ID &&
-    process.env.CF_API_TOKEN
-  ) {
-    fileCfg.d1Database = {
-      accountId: process.env.CF_ACCOUNT_ID,
-      databaseId: process.env.CF_D1_DATABASE_ID,
-      apiToken: process.env.CF_API_TOKEN,
-    };
+  if (!fileCfg.database && !fileCfg.d1Database) {
+    if (
+      process.env.CF_ACCOUNT_ID &&
+      process.env.CF_D1_DATABASE_ID &&
+      process.env.CF_API_TOKEN
+    ) {
+      fileCfg.database = {
+        provider: "d1",
+        accountId: process.env.CF_ACCOUNT_ID,
+        databaseId: process.env.CF_D1_DATABASE_ID,
+        apiToken: process.env.CF_API_TOKEN,
+      };
+    } else if (process.env.SUPABASE_URL && process.env.SUPABASE_KEY) {
+      fileCfg.database = {
+        provider: "supabase",
+        supabaseUrl: process.env.SUPABASE_URL,
+        supabaseKey: process.env.SUPABASE_KEY,
+      };
+    } else if (process.env.DATABASE_URL && process.env.DATABASE_URL.includes("neon.tech")) {
+      fileCfg.database = {
+        provider: "neon",
+        connectionString: process.env.DATABASE_URL,
+      };
+    } else if (process.env.TURSO_DATABASE_URL && process.env.TURSO_AUTH_TOKEN) {
+      fileCfg.database = {
+        provider: "turso",
+        tursoUrl: process.env.TURSO_DATABASE_URL,
+        tursoToken: process.env.TURSO_AUTH_TOKEN,
+      };
+    } else if (process.env.TIDB_HOST && process.env.TIDB_USER && process.env.TIDB_PASSWORD) {
+      fileCfg.database = {
+        provider: "tidb",
+        host: process.env.TIDB_HOST,
+        username: process.env.TIDB_USER,
+        password: process.env.TIDB_PASSWORD,
+        database: process.env.TIDB_DATABASE || "test",
+      };
+    } else if (process.env.PLANETSCALE_HOST && process.env.PLANETSCALE_USER && process.env.PLANETSCALE_PASSWORD) {
+      fileCfg.database = {
+        provider: "planetscale",
+        host: process.env.PLANETSCALE_HOST,
+        username: process.env.PLANETSCALE_USER,
+        password: process.env.PLANETSCALE_PASSWORD,
+      };
+    }
   }
 
   return fileCfg;
@@ -123,29 +164,31 @@ async function startServer() {
     res.json({ ok: true, timestamp: Date.now() });
   });
 
-  // Real live probe for Database and Object Storage Bucket status lights
+  // Real live probe for External Database and Object Storage Bucket status lights
   app.get("/api/status", async (_req, res) => {
-    const dbCfg = backendConfig.d1Database;
+    const dbCfg = resolveEffectiveDatabaseConfig(backendConfig);
     const s3Cfg = backendConfig.objectStorage;
 
     let databaseStatus: {
       configured: boolean;
       connected: boolean;
       provider: string;
+      providerId?: DatabaseProviderType;
       label: string;
       latencyMs?: number;
       databaseIdMasked?: string;
     };
 
-    if (dbCfg && dbCfg.accountId && dbCfg.databaseId && dbCfg.apiToken) {
-      const probe = await testD1Connection(dbCfg);
+    if (dbCfg) {
+      const probe = await testExternalDatabaseConnection(dbCfg);
       databaseStatus = {
         configured: true,
         connected: probe.connected,
-        provider: "Cloudflare D1",
+        provider: getDatabaseProviderDisplayName(dbCfg.provider),
+        providerId: dbCfg.provider,
         label: probe.message,
         latencyMs: probe.latencyMs,
-        databaseIdMasked: `${dbCfg.databaseId.slice(0, 6)}…${dbCfg.databaseId.slice(-4)}`,
+        databaseIdMasked: getDatabaseMaskedSummary(dbCfg),
       };
     } else {
       databaseStatus = {
@@ -274,34 +317,72 @@ async function startServer() {
     });
   });
 
-  // Bind / test / clear Cloudflare D1 Database via HTTP API
-  app.post("/api/admin/d1-config", async (req, res) => {
+  // Bind / test / clear External Database (D1 / Supabase / Neon / Turso / TiDB Serverless / PlanetScale)
+  app.post("/api/admin/database-config", async (req, res) => {
     const authHeader = req.header("x-admin-password") || "";
     if (authHeader !== adminPassword) {
       res.status(401).json({ ok: false, error: "Unauthorized: Invalid admin password" });
       return;
     }
 
-    const body = (req.body ?? {}) as Partial<D1DatabaseConfig> & { clear?: boolean };
+    const body = (req.body ?? {}) as Partial<ExternalDatabaseConfig> & { clear?: boolean };
     if (body.clear) {
-      backendConfig = { ...backendConfig, d1Database: null };
+      backendConfig = { ...backendConfig, database: null, d1Database: null };
       saveBackendConfig(backendConfig);
-      res.json({ ok: true, connected: false, message: "D1 database unbound" });
+      res.json({ ok: true, connected: false, message: "External database unbound" });
       return;
     }
 
-    if (!body.accountId || !body.databaseId || !body.apiToken) {
-      res.status(400).json({ ok: false, error: "Missing accountId, databaseId, or apiToken" });
+    const provider = body.provider;
+    if (!provider || !["d1", "supabase", "neon", "turso", "tidb", "planetscale"].includes(provider)) {
+      res.status(400).json({ ok: false, error: "Invalid database provider" });
       return;
     }
 
-    const candidate: D1DatabaseConfig = {
-      accountId: body.accountId.trim(),
-      databaseId: body.databaseId.trim(),
-      apiToken: body.apiToken.trim(),
-    };
+    const candidate: ExternalDatabaseConfig = { provider };
 
-    const probe = await testD1Connection(candidate);
+    if (provider === "d1") {
+      if (!body.accountId?.trim() || !body.databaseId?.trim() || !body.apiToken?.trim()) {
+        res.status(400).json({ ok: false, error: "Missing Account ID, Database ID, or API Token" });
+        return;
+      }
+      candidate.accountId = body.accountId.trim();
+      candidate.databaseId = body.databaseId.trim();
+      candidate.apiToken = body.apiToken.trim();
+    } else if (provider === "supabase") {
+      if (!body.supabaseUrl?.trim() || !body.supabaseKey?.trim()) {
+        res.status(400).json({ ok: false, error: "Missing Supabase Project URL or API Key" });
+        return;
+      }
+      candidate.supabaseUrl = body.supabaseUrl.trim();
+      candidate.supabaseKey = body.supabaseKey.trim();
+    } else if (provider === "neon") {
+      if (!body.connectionString?.trim()) {
+        res.status(400).json({ ok: false, error: "Missing Neon PostgreSQL Connection String" });
+        return;
+      }
+      candidate.connectionString = body.connectionString.trim();
+    } else if (provider === "turso") {
+      if (!body.tursoUrl?.trim() || !body.tursoToken?.trim()) {
+        res.status(400).json({ ok: false, error: "Missing Turso Database URL or Auth Token" });
+        return;
+      }
+      candidate.tursoUrl = body.tursoUrl.trim();
+      candidate.tursoToken = body.tursoToken.trim();
+    } else if (provider === "tidb" || provider === "planetscale") {
+      if (!body.host?.trim() || !body.username?.trim() || !body.password?.trim()) {
+        res.status(400).json({ ok: false, error: "Missing Host, Username, or Password" });
+        return;
+      }
+      candidate.host = body.host.trim();
+      candidate.username = body.username.trim();
+      candidate.password = body.password.trim();
+      if (body.database?.trim()) {
+        candidate.database = body.database.trim();
+      }
+    }
+
+    const probe = await testExternalDatabaseConnection(candidate);
     if (!probe.connected) {
       res.status(400).json({
         ok: false,
@@ -311,8 +392,19 @@ async function startServer() {
       return;
     }
 
-    await ensureD1Tables(candidate);
-    backendConfig = { ...backendConfig, d1Database: candidate };
+    await ensureExternalDatabaseTables(candidate);
+    backendConfig = {
+      ...backendConfig,
+      database: candidate,
+      d1Database:
+        provider === "d1"
+          ? {
+              accountId: candidate.accountId || "",
+              databaseId: candidate.databaseId || "",
+              apiToken: candidate.apiToken || "",
+            }
+          : null,
+    };
     saveBackendConfig(backendConfig);
 
     res.json({
@@ -323,46 +415,80 @@ async function startServer() {
     });
   });
 
-  // Sync GET (prefers bound Cloudflare D1, falls back to persisted local .data/sync-state.json)
+  // Backward-compatible D1 endpoint
+  app.post("/api/admin/d1-config", async (req, res) => {
+    const authHeader = req.header("x-admin-password") || "";
+    if (authHeader !== adminPassword) {
+      res.status(401).json({ ok: false, error: "Unauthorized: Invalid admin password" });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Partial<D1DatabaseConfig> & { clear?: boolean };
+    if (body.clear) {
+      backendConfig = { ...backendConfig, database: null, d1Database: null };
+      saveBackendConfig(backendConfig);
+      res.json({ ok: true, connected: false, message: "D1 database unbound" });
+      return;
+    }
+
+    if (!body.accountId || !body.databaseId || !body.apiToken) {
+      res.status(400).json({ ok: false, error: "Missing accountId, databaseId, or apiToken" });
+      return;
+    }
+
+    const candidate: ExternalDatabaseConfig = {
+      provider: "d1",
+      accountId: body.accountId.trim(),
+      databaseId: body.databaseId.trim(),
+      apiToken: body.apiToken.trim(),
+    };
+
+    const probe = await testExternalDatabaseConnection(candidate);
+    if (!probe.connected) {
+      res.status(400).json({
+        ok: false,
+        connected: false,
+        error: probe.message,
+      });
+      return;
+    }
+
+    await ensureD1Tables({
+      accountId: candidate.accountId || "",
+      databaseId: candidate.databaseId || "",
+      apiToken: candidate.apiToken || "",
+    });
+    backendConfig = {
+      ...backendConfig,
+      database: candidate,
+      d1Database: {
+        accountId: candidate.accountId || "",
+        databaseId: candidate.databaseId || "",
+        apiToken: candidate.apiToken || "",
+      },
+    };
+    saveBackendConfig(backendConfig);
+
+    res.json({
+      ok: true,
+      connected: true,
+      latencyMs: probe.latencyMs,
+      message: probe.message,
+    });
+  });
+
+  // Sync GET (prefers bound External Database, falls back to persisted local .data/sync-state.json)
   app.get("/api/sync", async (_req, res) => {
-    const dbCfg = backendConfig.d1Database;
-    if (dbCfg && dbCfg.accountId && dbCfg.databaseId && dbCfg.apiToken) {
+    const dbCfg = resolveEffectiveDatabaseConfig(backendConfig);
+    if (dbCfg) {
       try {
-        await ensureD1Tables(dbCfg);
-        const artRes = await d1Query<{ data_json: string }>(
-          dbCfg,
-          "SELECT data_json FROM articles ORDER BY updated_at DESC",
-        );
-        const cfgRes = await d1Query<{ key: string; value_json: string }>(
-          dbCfg,
-          "SELECT key, value_json FROM site_config",
-        );
-
-        if (artRes.ok && cfgRes.ok) {
-          const articles = artRes.results
-            .map((r) => {
-              try {
-                return JSON.parse(r.data_json) as unknown;
-              } catch {
-                return null;
-              }
-            })
-            .filter(Boolean);
-
-          const config: Record<string, unknown> = {};
-          for (const row of cfgRes.results) {
-            try {
-              config[row.key] = JSON.parse(row.value_json);
-            } catch {
-              config[row.key] = row.value_json;
-            }
-          }
-
+        const result = await syncReadFromExternalDatabase(dbCfg);
+        if (result.ok) {
           res.json({
             ok: true,
-            source: "d1",
-            articles: articles.length > 0 ? articles : syncedArticles,
-            config: Object.keys(config).length > 0 ? config : syncedConfig,
+            source: result.source,
+            articles: result.articles ?? syncedArticles,
+            config: result.config ?? syncedConfig,
           });
           return;
         }
@@ -400,46 +526,18 @@ async function startServer() {
     }
     saveSyncState(syncedArticles, syncedConfig);
 
-    const dbCfg = backendConfig.d1Database;
-    if (dbCfg && dbCfg.accountId && dbCfg.databaseId && dbCfg.apiToken) {
+    const dbCfg = resolveEffectiveDatabaseConfig(backendConfig);
+    if (dbCfg) {
       try {
-        await ensureD1Tables(dbCfg);
-        const nowTs = Date.now();
-        if (Array.isArray(payload.articles)) {
-          await d1Query(dbCfg, "DELETE FROM articles");
-          for (const raw of payload.articles) {
-            const art = raw as { id?: string; title?: string; topic?: string; excerpt?: string };
-            if (art && art.id) {
-              await d1Query(
-                dbCfg,
-                "INSERT OR REPLACE INTO articles (id, title, topic, excerpt, data_json, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-                [
-                  String(art.id),
-                  String(art.title || ""),
-                  String(art.topic || "生活"),
-                  String(art.excerpt || ""),
-                  JSON.stringify(art),
-                  nowTs,
-                ],
-              );
-            }
-          }
+        const result = await syncWriteToExternalDatabase(dbCfg, payload);
+        if (result.ok) {
+          res.json({
+            ok: true,
+            syncedTo: result.syncedTo,
+            timestamp: result.timestamp,
+          });
+          return;
         }
-        if (payload.config && typeof payload.config === "object") {
-          for (const [k, v] of Object.entries(payload.config)) {
-            await d1Query(
-              dbCfg,
-              "INSERT OR REPLACE INTO site_config (key, value_json, updated_at) VALUES (?, ?, ?)",
-              [k, JSON.stringify(v ?? null), nowTs],
-            );
-          }
-        }
-        res.json({
-          ok: true,
-          syncedTo: "d1",
-          timestamp: nowTs,
-        });
-        return;
       } catch {
         // fallback below
       }

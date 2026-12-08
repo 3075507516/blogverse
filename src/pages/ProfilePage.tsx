@@ -2,9 +2,12 @@ import {
   Bookmark,
   Camera,
   Check,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   CloudCheck,
   CloudUpload,
+  Copy,
   Database,
   Download,
   FileArchive,
@@ -12,6 +15,7 @@ import {
   HardDrive,
   Heart,
   Image as ImageIcon,
+  Info,
   KeyRound,
   Lock,
   LogOut,
@@ -27,7 +31,7 @@ import {
 import { useState, type ReactNode } from "react";
 
 import { Avatar, BrandMark } from "@/components/BlogUI";
-import { useBlogStore } from "@/lib/blog-store";
+import { type DatabaseProviderId, useBlogStore } from "@/lib/blog-store";
 import { LANGUAGE_OPTIONS, type SupportedLanguage } from "@/lib/i18n";
 import { pickLocalImages } from "@/lib/image-picker";
 import { getContrastText, THEME_STYLES, TIMEZONES } from "@/lib/theme-presets";
@@ -35,41 +39,138 @@ import { getContrastText, THEME_STYLES, TIMEZONES } from "@/lib/theme-presets";
 type StorageProviderPreset = {
   id: string;
   label: string;
+  freeTier: string;
   endpointHint: string;
   regionHint: string;
   forcePathStyle: boolean;
+  guide: string;
 };
 
 const STORAGE_PRESETS: StorageProviderPreset[] = [
   {
     id: "r2",
     label: "Cloudflare R2",
+    freeTier: "10GB/月免费存储 · 零出口流量费",
     endpointHint: "https://<account_id>.r2.cloudflarestorage.com",
     regionHint: "auto",
     forcePathStyle: true,
+    guide: "在 Cloudflare 控制台 → R2 → 管理 R2 API 令牌创建 S3 凭证；Endpoint 填入账户专属 S3 域名，Region 填 auto，建议开启 Path-Style；Public CDN 可填绑定的 r2.dev 或自定义域名。",
+  },
+  {
+    id: "supabase-s3",
+    label: "Supabase Storage",
+    freeTier: "1GB 免费存储 · 原生 S3 兼容协议",
+    endpointHint: "https://<project_ref>.supabase.co/storage/v1/s3",
+    regionHint: "ap-southeast-1",
+    forcePathStyle: true,
+    guide: "在 Supabase → Project Settings → Storage → S3 Access Keys 生成 Key；Endpoint 末尾带 /storage/v1/s3，Region 填项目所在区域（如 ap-southeast-1），开启 Path-Style。",
+  },
+  {
+    id: "b2",
+    label: "Backblaze B2",
+    freeTier: "10GB 免费存储 · 每日 1GB 免费下行",
+    endpointHint: "https://s3.us-west-004.backblazeb2.com",
+    regionHint: "us-west-004",
+    forcePathStyle: true,
+    guide: "在 Backblaze 控制台新建 Bucket 后进入 App Keys 创建 Key（keyID 即 Access Key ID，applicationKey 即 Secret Key），Endpoint 从 Bucket 详情页复制 S3 Endpoint。",
+  },
+  {
+    id: "qiniu",
+    label: "七牛云 Kodo",
+    freeTier: "实名认证享 10GB 免费标准存储",
+    endpointHint: "https://s3-cn-east-1.qiniucs.com",
+    regionHint: "cn-east-1",
+    forcePathStyle: false,
+    guide: "在七牛云密钥管理获取 AK/SK，Endpoint 使用对应区域的 S3 兼容域名（如华东 s3-cn-east-1.qiniucs.com、华南 s3-cn-south-1.qiniucs.com），Public CDN 填绑定的外链域名。",
   },
   {
     id: "cos",
     label: "腾讯云 COS",
+    freeTier: "新用户免费额度 · 国内高速 CDN",
     endpointHint: "https://cos.ap-shanghai.myqcloud.com",
     regionHint: "ap-shanghai",
     forcePathStyle: false,
+    guide: "在腾讯云访问管理 CAM 获取 SecretId / SecretKey，Bucket 名称需带 APPID 后缀（如 blog-1250000000），Region 填如 ap-shanghai，关闭 Path-Style。",
   },
   {
     id: "oss",
     label: "阿里云 OSS",
+    freeTier: "按量极低成本 · 支持公共读",
     endpointHint: "https://oss-cn-hangzhou.aliyuncs.com",
     regionHint: "cn-hangzhou",
     forcePathStyle: false,
+    guide: "在阿里云 RAM 控制台创建具备 OSS 权限的 AccessKey，Endpoint 填外网域名（如 https://oss-cn-hangzhou.aliyuncs.com），Region 填 cn-hangzhou，关闭 Path-Style。",
   },
   {
     id: "s3",
     label: "AWS S3 / MinIO",
+    freeTier: "AWS 12个月免费层 / 自建 MinIO 零成本",
     endpointHint: "https://s3.us-east-1.amazonaws.com",
     regionHint: "us-east-1",
     forcePathStyle: true,
+    guide: "兼容任意自建 MinIO / RustFS / Garage 或 AWS S3。自建 MinIO 请填入 API 端口地址并开启 Force Path-Style。",
   },
 ];
+
+type DatabasePreset = {
+  id: DatabaseProviderId;
+  label: string;
+  freeTier: string;
+  guide: string;
+};
+
+const DATABASE_PRESETS: DatabasePreset[] = [
+  {
+    id: "supabase",
+    label: "Supabase",
+    freeTier: "免费 500MB PostgreSQL + PostgREST HTTPS",
+    guide: "在 Supabase → Project Settings → API 复制 Project URL（https://xxx.supabase.co）与 service_role（或 anon）Key。首次使用需在 Supabase SQL Editor 运行一次下方建表 SQL。",
+  },
+  {
+    id: "neon",
+    label: "Neon",
+    freeTier: "免费 0.5GB Serverless Postgres · 支持 HTTP SQL",
+    guide: "在 Neon Console → Dashboard → Connection Details 复制完整连接串（postgresql://user:pass@ep-xxx.aws.neon.tech/neondb?sslmode=require），保存时自动探测并建表。",
+  },
+  {
+    id: "planetscale",
+    label: "PlanetScale",
+    freeTier: "Vitess Serverless MySQL · HTTP Fetch RPC",
+    guide: "在 PlanetScale 控制台 → Branch → Connect 选择 @planetscale/database（或 General），获取 Host（如 aws.connect.psdb.cloud）、Username 与 Password，保存自动建表。",
+  },
+  {
+    id: "tidb",
+    label: "TiDB Serverless",
+    freeTier: "免费 5GB MySQL 兼容分布式库 · HTTP SQL API",
+    guide: "在 TiDB Cloud Serverless 控制台开启 HTTP Endpoint 并创建密码，填入 Gateway Host（如 gateway01.us-west-2.prod.aws.tidbcloud.com）、用户名、密码与数据库名（默认 test）。",
+  },
+  {
+    id: "turso",
+    label: "Turso",
+    freeTier: "免费 9GB 存储 · 500 个边缘 SQLite 库",
+    guide: "在 Turso Dashboard 或 CLI 运行 turso db show --url 与 turso db tokens create 获取 libsql:// URL 与 Auth Token，保存后通过 Hrana HTTP 自动探测并建表。",
+  },
+  {
+    id: "d1",
+    label: "Cloudflare D1",
+    freeTier: "免费 5GB SQLite · 每日 500 万次读取",
+    guide: "在 Cloudflare Dashboard 右侧栏复制 Account ID，进入 Workers & Pages → D1 复制 Database ID，并在个人资料 → API 令牌创建带 D1 Edit 权限的 Token，保存自动建表。",
+  },
+];
+
+const SUPABASE_INIT_SQL = `CREATE TABLE IF NOT EXISTS blogverse_articles (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  excerpt TEXT NOT NULL,
+  data_json TEXT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS blogverse_config (
+  key TEXT PRIMARY KEY,
+  value_json TEXT NOT NULL,
+  updated_at BIGINT NOT NULL
+);`;
 
 export function ProfilePage() {
   const {
@@ -104,17 +205,20 @@ export function ProfilePage() {
     refreshInfraStatus,
     bindObjectStorage,
     unbindObjectStorage,
-    bindD1Database,
-    unbindD1Database,
+    bindDatabase,
+    unbindDatabase,
   } = useBlogStore();
 
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [showSiteNameModal, setShowSiteNameModal] = useState(false);
-  const [showBucketModal, setShowBucketModal] = useState(false);
-  const [showDbModal, setShowDbModal] = useState(false);
   const [showPagesGuideModal, setShowPagesGuideModal] = useState(false);
   const [guideTab, setGuideTab] = useState<"github" | "cf" | "tencent" | "aliyun" | "docker">("github");
+
+  // Collapsible external DB & Bucket section state (open/collapse)
+  const [isInfraExpanded, setIsInfraExpanded] = useState(true);
+  const [showInfraGuideTable, setShowInfraGuideTable] = useState(false);
+  const [sqlCopied, setSqlCopied] = useState(false);
 
   const [inputPassword, setInputPassword] = useState("");
   const [loginError, setLoginError] = useState("");
@@ -137,10 +241,20 @@ export function ProfilePage() {
   const [bucketTestMsg, setBucketTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [bucketBusy, setBucketBusy] = useState(false);
 
-  // D1 Database Binding form state
+  // Multi-Provider External Database Binding form state
+  const [dbProvider, setDbProvider] = useState<DatabaseProviderId>("supabase");
   const [d1AccountId, setD1AccountId] = useState("");
   const [d1DatabaseId, setD1DatabaseId] = useState("");
   const [d1ApiToken, setD1ApiToken] = useState("");
+  const [supabaseUrl, setSupabaseUrl] = useState("");
+  const [supabaseKey, setSupabaseKey] = useState("");
+  const [neonConnectionString, setNeonConnectionString] = useState("");
+  const [tursoUrl, setTursoUrl] = useState("");
+  const [tursoToken, setTursoToken] = useState("");
+  const [sqlHost, setSqlHost] = useState("");
+  const [sqlUsername, setSqlUsername] = useState("");
+  const [sqlPassword, setSqlPassword] = useState("");
+  const [sqlDatabase, setSqlDatabase] = useState("test");
   const [dbTestMsg, setDbTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [dbBusy, setDbBusy] = useState(false);
 
@@ -230,24 +344,6 @@ export function ProfilePage() {
     }
   };
 
-  const openBucketConfig = () => {
-    if (!isAdmin) {
-      setShowLoginModal(true);
-      return;
-    }
-    setBucketTestMsg(null);
-    setShowBucketModal(true);
-  };
-
-  const openDbConfig = () => {
-    if (!isAdmin) {
-      setShowLoginModal(true);
-      return;
-    }
-    setDbTestMsg(null);
-    setShowDbModal(true);
-  };
-
   const handleSaveBucket = async () => {
     setBucketBusy(true);
     setBucketTestMsg(null);
@@ -272,24 +368,47 @@ export function ProfilePage() {
     setBucketBusy(false);
   };
 
-  const handleSaveD1 = async () => {
+  const handleSaveDatabase = async () => {
     setDbBusy(true);
     setDbTestMsg(null);
-    const res = await bindD1Database({
+    const res = await bindDatabase({
+      provider: dbProvider,
       accountId: d1AccountId,
       databaseId: d1DatabaseId,
       apiToken: d1ApiToken,
+      supabaseUrl,
+      supabaseKey,
+      connectionString: neonConnectionString,
+      tursoUrl,
+      tursoToken,
+      host: sqlHost,
+      username: sqlUsername,
+      password: sqlPassword,
+      database: sqlDatabase,
     });
     setDbTestMsg({ ok: res.ok, text: res.message });
     setDbBusy(false);
   };
 
-  const handleUnbindD1 = async () => {
+  const handleUnbindDatabase = async () => {
     setDbBusy(true);
-    const res = await unbindD1Database();
+    const res = await unbindDatabase();
     setDbTestMsg({ ok: res.ok, text: res.message });
     setDbBusy(false);
   };
+
+  const handleCopySupabaseSql = async () => {
+    try {
+      await navigator.clipboard.writeText(SUPABASE_INIT_SQL);
+      setSqlCopied(true);
+      setTimeout(() => setSqlCopied(false), 1800);
+    } catch {
+      // ignore clipboard restrictions
+    }
+  };
+
+  const activeDbPreset = DATABASE_PRESETS.find((d) => d.id === dbProvider) || DATABASE_PRESETS[0];
+  const activeStoragePreset = STORAGE_PRESETS.find((s) => s.label === s3Provider) || STORAGE_PRESETS[0];
 
   const dbLightColor = infraStatus.database.connected
     ? "#10B981"
@@ -499,181 +618,724 @@ export function ProfilePage() {
         ))}
       </section>
 
-      {/* REAL INFRASTRUCTURE STATUS LIGHTS & PAGES DEPLOYMENT */}
-      <div className="flex items-center justify-between gap-2 mt-7 mb-3">
-        <div>
-          <h3 className="text-[17px] font-black" style={{ color: theme.text }}>
-            {t("infraSectionTitle")}
-          </h3>
-          <p className="text-[11px] mt-0.5" style={{ color: theme.subText }}>
-            {t("infraSectionDesc")}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void refreshInfraStatus()}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-extrabold cursor-pointer shrink-0 transition-transform active:scale-95"
-          style={{
-            backgroundColor: theme.cardBg,
-            borderColor: theme.border,
-            borderWidth: 1,
-            borderStyle: theme.borderStyle || "solid",
-            borderRadius: theme.borderRadius === 0 ? 0 : 10,
-            color: theme.text,
-          }}
-        >
-          <RefreshCw size={12} className={infraStatus.loading ? "animate-spin" : ""} />
-          <span>{t("refreshStatusBtn")}</span>
-        </button>
-      </div>
-
-      <div className={isDesktop ? "grid grid-cols-1 md:grid-cols-2 gap-3.5" : "flex flex-col gap-3"}>
-        {/* Real Database Status Light Card */}
-        <div
-          className="p-4 flex flex-col justify-between gap-3"
-          style={{
-            backgroundColor: theme.cardBg,
-            borderColor: theme.border,
-            borderWidth: theme.borderWidth,
-            borderStyle: theme.borderStyle || "solid",
-            borderRadius: theme.borderRadius,
-            boxShadow: theme.cardShadow ? theme.cardShadowCss : "none",
-          }}
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
+      {/* COLLAPSIBLE EXTERNAL DATABASE & OBJECT STORAGE BUCKET SECTION */}
+      <section
+        className="mt-7 overflow-hidden"
+        style={{
+          backgroundColor: theme.cardBg,
+          borderColor: theme.border,
+          borderWidth: theme.borderWidth,
+          borderStyle: theme.borderStyle || "solid",
+          borderRadius: theme.borderRadius,
+          boxShadow: theme.cardShadow ? theme.cardShadowCss : "none",
+        }}
+      >
+        {/* Always-visible Header with Real Live Status Lights + Expand/Collapse Button */}
+        <div className="p-4 flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setIsInfraExpanded((prev) => !prev)}
+              className="flex items-center gap-2 text-start cursor-pointer min-w-0 flex-1"
+            >
               <div
-                className="w-9 h-9 flex items-center justify-center shrink-0"
+                className="w-8 h-8 flex items-center justify-center shrink-0"
                 style={{
                   backgroundColor: theme.accentSoft,
-                  borderRadius: theme.borderRadius === 0 ? 0 : 11,
+                  borderRadius: theme.borderRadius === 0 ? 0 : 10,
                 }}
               >
-                <Database size={18} style={{ color: theme.accent }} />
+                <Database size={16} style={{ color: theme.accent }} />
               </div>
               <div className="min-w-0">
-                <div className="text-[13.5px] font-extrabold" style={{ color: theme.text }}>
-                  {t("dbLightTitle")}
+                <h3 className="text-[16px] font-black truncate" style={{ color: theme.text }}>
+                  {t("infraSectionTitle")}
+                </h3>
+                <p className="text-[11px] truncate" style={{ color: theme.subText }}>
+                  {t("infraSectionDesc")}
+                </p>
+              </div>
+            </button>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => void refreshInfraStatus()}
+                className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-extrabold cursor-pointer transition-transform active:scale-95"
+                style={{
+                  backgroundColor: theme.background,
+                  borderColor: theme.border,
+                  borderWidth: 1,
+                  borderStyle: theme.borderStyle || "solid",
+                  borderRadius: theme.borderRadius === 0 ? 0 : 9,
+                  color: theme.text,
+                }}
+              >
+                <RefreshCw size={12} className={infraStatus.loading ? "animate-spin" : ""} />
+                <span>{t("refreshStatusBtn")}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsInfraExpanded((prev) => !prev)}
+                aria-expanded={isInfraExpanded}
+                className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-extrabold cursor-pointer transition-transform active:scale-95"
+                style={{
+                  backgroundColor: theme.accentSoft,
+                  color: theme.accent,
+                  borderRadius: theme.borderRadius === 0 ? 0 : 9,
+                }}
+              >
+                <span>{isInfraExpanded ? t("infraCollapseBtn") : t("infraExpandBtn")}</span>
+                {isInfraExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              </button>
+            </div>
+          </div>
+
+          {/* Dual Live Status Lights Summary Bar (Visible even when collapsed!) */}
+          <div className={isDesktop ? "grid grid-cols-1 md:grid-cols-2 gap-2.5" : "flex flex-col gap-2"}>
+            {/* Real Database LED */}
+            <div
+              className="px-3 py-2.5 flex items-center justify-between gap-2"
+              style={{
+                backgroundColor: theme.background,
+                borderColor: theme.border,
+                borderWidth: 1,
+                borderStyle: "solid",
+                borderRadius: theme.borderRadius === 0 ? 0 : 12,
+              }}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Database size={15} style={{ color: theme.accent }} className="shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[12px] font-extrabold truncate" style={{ color: theme.text }}>
+                    {t("dbLightTitle")} · {infraStatus.database.provider}
+                  </div>
+                  <div className="text-[10.5px] truncate" style={{ color: theme.subText }}>
+                    {infraStatus.database.label}
+                  </div>
                 </div>
-                <div className="text-[11px] truncate" style={{ color: theme.subText }}>
-                  {infraStatus.database.provider}
-                  {infraStatus.database.databaseIdMasked
-                    ? ` (${infraStatus.database.databaseIdMasked})`
+              </div>
+              <div
+                className="flex items-center gap-1.5 px-2 py-1 text-[10px] font-extrabold shrink-0"
+                style={{
+                  backgroundColor: `${dbLightColor}18`,
+                  color: dbLightColor,
+                  borderRadius: theme.badgeStyle === "square" ? theme.tagRadius : 999,
+                }}
+              >
+                <span
+                  className="w-2.5 h-2.5 rounded-full"
+                  style={{
+                    backgroundColor: dbLightColor,
+                    boxShadow: `0 0 8px ${dbLightColor}`,
+                  }}
+                />
+                <span>
+                  {dbLightLabel}
+                  {infraStatus.database.connected && infraStatus.database.latencyMs !== undefined
+                    ? ` · ${infraStatus.database.latencyMs}ms`
                     : ""}
-                </div>
+                </span>
               </div>
             </div>
 
-            {/* Real LED Status Light */}
+            {/* Real Object Storage Bucket LED */}
             <div
-              className="flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-extrabold shrink-0"
+              className="px-3 py-2.5 flex items-center justify-between gap-2"
               style={{
-                backgroundColor: `${dbLightColor}18`,
-                color: dbLightColor,
-                borderRadius: theme.badgeStyle === "square" ? theme.tagRadius : 999,
+                backgroundColor: theme.background,
+                borderColor: theme.border,
+                borderWidth: 1,
+                borderStyle: "solid",
+                borderRadius: theme.borderRadius === 0 ? 0 : 12,
               }}
             >
-              <span
-                className="w-2.5 h-2.5 rounded-full"
-                style={{
-                  backgroundColor: dbLightColor,
-                  boxShadow: `0 0 8px ${dbLightColor}`,
-                }}
-              />
-              <span>{dbLightLabel}</span>
-            </div>
-          </div>
-
-          <div className="text-[11px] opacity-85 truncate" style={{ color: theme.subText }}>
-            {infraStatus.database.label}
-          </div>
-
-          <button
-            type="button"
-            onClick={openDbConfig}
-            className="w-full py-2 text-[12px] font-extrabold cursor-pointer transition-transform active:scale-[0.98]"
-            style={{
-              backgroundColor: theme.accentSoft,
-              color: theme.accent,
-              borderRadius: theme.borderRadius === 0 ? 0 : 10,
-            }}
-          >
-            {t("bindDbBtn")}
-          </button>
-        </div>
-
-        {/* Real Object Storage Bucket Status Light Card */}
-        <div
-          className="p-4 flex flex-col justify-between gap-3"
-          style={{
-            backgroundColor: theme.cardBg,
-            borderColor: theme.border,
-            borderWidth: theme.borderWidth,
-            borderStyle: theme.borderStyle || "solid",
-            borderRadius: theme.borderRadius,
-            boxShadow: theme.cardShadow ? theme.cardShadowCss : "none",
-          }}
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <HardDrive size={15} style={{ color: theme.accent }} className="shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[12px] font-extrabold truncate" style={{ color: theme.text }}>
+                    {t("bucketLightTitle")} · {infraStatus.bucket.provider}
+                    {infraStatus.bucket.bucketName ? ` (${infraStatus.bucket.bucketName})` : ""}
+                  </div>
+                  <div className="text-[10.5px] truncate" style={{ color: theme.subText }}>
+                    {infraStatus.bucket.label}
+                  </div>
+                </div>
+              </div>
               <div
-                className="w-9 h-9 flex items-center justify-center shrink-0"
+                className="flex items-center gap-1.5 px-2 py-1 text-[10px] font-extrabold shrink-0"
                 style={{
-                  backgroundColor: theme.accentSoft,
-                  borderRadius: theme.borderRadius === 0 ? 0 : 11,
+                  backgroundColor: `${bucketLightColor}18`,
+                  color: bucketLightColor,
+                  borderRadius: theme.badgeStyle === "square" ? theme.tagRadius : 999,
                 }}
               >
-                <HardDrive size={18} style={{ color: theme.accent }} />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[13.5px] font-extrabold" style={{ color: theme.text }}>
-                  {t("bucketLightTitle")}
-                </div>
-                <div className="text-[11px] truncate" style={{ color: theme.subText }}>
-                  {infraStatus.bucket.provider}
-                  {infraStatus.bucket.bucketName ? ` · ${infraStatus.bucket.bucketName}` : ""}
-                </div>
+                <span
+                  className="w-2.5 h-2.5 rounded-full"
+                  style={{
+                    backgroundColor: bucketLightColor,
+                    boxShadow: `0 0 8px ${bucketLightColor}`,
+                  }}
+                />
+                <span>
+                  {bucketLightLabel}
+                  {infraStatus.bucket.connected && infraStatus.bucket.latencyMs !== undefined
+                    ? ` · ${infraStatus.bucket.latencyMs}ms`
+                    : ""}
+                </span>
               </div>
             </div>
-
-            {/* Real LED Status Light */}
-            <div
-              className="flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-extrabold shrink-0"
-              style={{
-                backgroundColor: `${bucketLightColor}18`,
-                color: bucketLightColor,
-                borderRadius: theme.badgeStyle === "square" ? theme.tagRadius : 999,
-              }}
-            >
-              <span
-                className="w-2.5 h-2.5 rounded-full"
-                style={{
-                  backgroundColor: bucketLightColor,
-                  boxShadow: `0 0 8px ${bucketLightColor}`,
-                }}
-              />
-              <span>{bucketLightLabel}</span>
-            </div>
           </div>
-
-          <div className="text-[11px] opacity-85 truncate" style={{ color: theme.subText }}>
-            {infraStatus.bucket.label}
-          </div>
-
-          <button
-            type="button"
-            onClick={openBucketConfig}
-            className="w-full py-2 text-[12px] font-extrabold cursor-pointer transition-transform active:scale-[0.98]"
-            style={{
-              backgroundColor: theme.accentSoft,
-              color: theme.accent,
-              borderRadius: theme.borderRadius === 0 ? 0 : 10,
-            }}
-          >
-            {t("bindBucketBtn")}
-          </button>
         </div>
-      </div>
+
+        {/* Collapsible Content Area */}
+        {isInfraExpanded ? (
+          <div className="px-4 pb-4 pt-1 border-t space-y-4" style={{ borderColor: theme.border }}>
+            {/* Quick Reference Toggle for All 6 Free DBs & All Free Buckets */}
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11.5px] font-bold" style={{ color: theme.subText }}>
+                支持：Supabase / Neon / PlanetScale / TiDB Serverless / Turso / Cloudflare D1 及多种免费对象存储桶
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowInfraGuideTable((prev) => !prev)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-extrabold cursor-pointer"
+                style={{
+                  backgroundColor: theme.accentSoft,
+                  color: theme.accent,
+                  borderRadius: 8,
+                }}
+              >
+                <Info size={12} />
+                <span>{showInfraGuideTable ? "收起免费方案总览" : "查看全部数据库与存储桶说明"}</span>
+              </button>
+            </div>
+
+            {showInfraGuideTable ? (
+              <div
+                className="p-3 rounded-xl space-y-3 text-[11.5px] leading-[18px]"
+                style={{ backgroundColor: theme.background, color: theme.text }}
+              >
+                <div>
+                  <div className="font-black mb-1.5" style={{ color: theme.accent }}>
+                    一、6 大免费云数据库接入说明（均采用 HTTPS 直连，无需额外驱动）
+                  </div>
+                  <div className={isDesktop ? "grid grid-cols-2 gap-2" : "space-y-2"}>
+                    {DATABASE_PRESETS.map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-2.5 rounded-lg border"
+                        style={{ borderColor: theme.border, backgroundColor: theme.cardBg }}
+                      >
+                        <div className="font-extrabold flex items-center justify-between gap-2">
+                          <span>{item.label}</span>
+                          <span className="text-[10px] opacity-80" style={{ color: theme.accent }}>
+                            {item.freeTier}
+                          </span>
+                        </div>
+                        <p className="text-[11px] mt-1 opacity-85" style={{ color: theme.subText }}>
+                          {item.guide}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="font-black mb-1.5" style={{ color: theme.accent }}>
+                    二、免费对象存储桶接入说明（标准 S3 SigV4 协议直连）
+                  </div>
+                  <div className={isDesktop ? "grid grid-cols-2 gap-2" : "space-y-2"}>
+                    {STORAGE_PRESETS.map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-2.5 rounded-lg border"
+                        style={{ borderColor: theme.border, backgroundColor: theme.cardBg }}
+                      >
+                        <div className="font-extrabold flex items-center justify-between gap-2">
+                          <span>{item.label}</span>
+                          <span className="text-[10px] opacity-80" style={{ color: theme.accent }}>
+                            {item.freeTier}
+                          </span>
+                        </div>
+                        <p className="text-[11px] mt-1 opacity-85" style={{ color: theme.subText }}>
+                          {item.guide}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {/* Logged-in Inline 1-Click Forms vs Visitor Lock Notice */}
+            {!isAdmin ? (
+              <div
+                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border"
+                style={{
+                  backgroundColor: theme.background,
+                  borderColor: theme.border,
+                }}
+              >
+                <div className="flex items-start gap-2.5">
+                  <Lock size={17} style={{ color: theme.accent }} className="mt-0.5 shrink-0" />
+                  <div>
+                    <div className="text-[13px] font-extrabold" style={{ color: theme.text }}>
+                      {t("infraLoginUnlockBtn")}
+                    </div>
+                    <p className="text-[11.5px] mt-0.5" style={{ color: theme.subText }}>
+                      {t("infraLoginUnlockDesc")}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowLoginModal(true)}
+                  className="px-4 py-2 text-[12px] font-extrabold cursor-pointer shrink-0 transition-transform active:scale-95"
+                  style={{
+                    backgroundColor: theme.primary,
+                    color: primaryContrast,
+                    borderRadius: theme.borderRadius === 0 ? 0 : 10,
+                  }}
+                >
+                  {t("confirmLogin")}
+                </button>
+              </div>
+            ) : (
+              <div className={isDesktop ? "grid grid-cols-1 md:grid-cols-2 gap-4" : "flex flex-col gap-4"}>
+                {/* FORM 1: External Cloud Database Form */}
+                <div
+                  className="p-3.5 rounded-xl border flex flex-col justify-between gap-3"
+                  style={{
+                    backgroundColor: theme.background,
+                    borderColor: theme.border,
+                  }}
+                >
+                  <div className="space-y-3">
+                    <div>
+                      <h4 className="text-[14px] font-black" style={{ color: theme.text }}>
+                        {t("dbModalTitle")}
+                      </h4>
+                      <p className="text-[11px] mt-0.5" style={{ color: theme.subText }}>
+                        {t("dbModalDesc")}
+                      </p>
+                    </div>
+
+                    {/* 6 Database Providers Selector */}
+                    <div className="flex flex-wrap gap-1.5">
+                      {DATABASE_PRESETS.map((preset) => {
+                        const selected = dbProvider === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => {
+                              setDbProvider(preset.id);
+                              setDbTestMsg(null);
+                            }}
+                            className="px-2.5 py-1 text-[11px] font-extrabold cursor-pointer transition-colors"
+                            style={{
+                              backgroundColor: selected ? theme.primary : theme.accentSoft,
+                              color: selected ? primaryContrast : theme.accent,
+                              borderRadius: 8,
+                            }}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Selected Database Provider Guide */}
+                    <div
+                      className="p-2.5 rounded-lg text-[11px] leading-[17px] border"
+                      style={{
+                        backgroundColor: theme.cardBg,
+                        borderColor: theme.border,
+                        color: theme.subText,
+                      }}
+                    >
+                      <div className="font-extrabold mb-0.5" style={{ color: theme.text }}>
+                        {activeDbPreset.label} · {activeDbPreset.freeTier}
+                      </div>
+                      <p>{activeDbPreset.guide}</p>
+
+                      {dbProvider === "supabase" ? (
+                        <div className="mt-2">
+                          <div className="flex items-center justify-between mb-1">
+                            <span className="text-[10.5px] font-bold" style={{ color: theme.accent }}>
+                              Supabase 首次建表 SQL（在 SQL Editor 执行一次）：
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopySupabaseSql()}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-extrabold cursor-pointer"
+                              style={{
+                                backgroundColor: theme.accentSoft,
+                                color: theme.accent,
+                                borderRadius: 6,
+                              }}
+                            >
+                              <Copy size={10} />
+                              <span>{sqlCopied ? "已复制" : "一键复制 SQL"}</span>
+                            </button>
+                          </div>
+                          <pre className="p-2 rounded bg-black/85 text-emerald-300 text-[10px] overflow-x-auto leading-[14px]">
+                            {SUPABASE_INIT_SQL}
+                          </pre>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    {/* Dynamic Form Inputs per Selected Database */}
+                    <div className="space-y-2.5">
+                      {dbProvider === "supabase" ? (
+                        <>
+                          <InputField
+                            label="Supabase Project URL"
+                            value={supabaseUrl}
+                            onChange={setSupabaseUrl}
+                            placeholder="https://xxxxxxxxxxxx.supabase.co"
+                            theme={theme}
+                          />
+                          <InputField
+                            label="API Key (推荐 service_role key 或配置好 RLS 的 anon key)"
+                            value={supabaseKey}
+                            onChange={setSupabaseKey}
+                            placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                            type="password"
+                            theme={theme}
+                          />
+                        </>
+                      ) : dbProvider === "neon" ? (
+                        <InputField
+                          label="Neon PostgreSQL Connection String"
+                          value={neonConnectionString}
+                          onChange={setNeonConnectionString}
+                          placeholder="postgresql://user:password@ep-xxx.aws.neon.tech/neondb?sslmode=require"
+                          type="password"
+                          theme={theme}
+                        />
+                      ) : dbProvider === "turso" ? (
+                        <>
+                          <InputField
+                            label="Turso Database URL"
+                            value={tursoUrl}
+                            onChange={setTursoUrl}
+                            placeholder="libsql://blogverse-yourname.turso.io"
+                            theme={theme}
+                          />
+                          <InputField
+                            label="Turso Auth Token"
+                            value={tursoToken}
+                            onChange={setTursoToken}
+                            placeholder="eyJhbGciOiJFZERTQSIsInR5cCI6..."
+                            type="password"
+                            theme={theme}
+                          />
+                        </>
+                      ) : dbProvider === "tidb" ? (
+                        <>
+                          <InputField
+                            label="TiDB Serverless Gateway Host"
+                            value={sqlHost}
+                            onChange={setSqlHost}
+                            placeholder="gateway01.us-west-2.prod.aws.tidbcloud.com"
+                            theme={theme}
+                          />
+                          <div className="grid grid-cols-2 gap-2">
+                            <InputField
+                              label="Username"
+                              value={sqlUsername}
+                              onChange={setSqlUsername}
+                              placeholder="xxxxxxxx.root"
+                              theme={theme}
+                            />
+                            <InputField
+                              label="Database Name"
+                              value={sqlDatabase}
+                              onChange={setSqlDatabase}
+                              placeholder="test"
+                              theme={theme}
+                            />
+                          </div>
+                          <InputField
+                            label="Password"
+                            value={sqlPassword}
+                            onChange={setSqlPassword}
+                            placeholder="TiDB Serverless Password"
+                            type="password"
+                            theme={theme}
+                          />
+                        </>
+                      ) : dbProvider === "planetscale" ? (
+                        <>
+                          <InputField
+                            label="PlanetScale Connect Host"
+                            value={sqlHost}
+                            onChange={setSqlHost}
+                            placeholder="aws.connect.psdb.cloud"
+                            theme={theme}
+                          />
+                          <InputField
+                            label="Username (Service Token / Role Username)"
+                            value={sqlUsername}
+                            onChange={setSqlUsername}
+                            placeholder="xxxxxxxxxxxx"
+                            theme={theme}
+                          />
+                          <InputField
+                            label="Password"
+                            value={sqlPassword}
+                            onChange={setSqlPassword}
+                            placeholder="pscale_pw_xxxxxxxx"
+                            type="password"
+                            theme={theme}
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <InputField
+                            label="Cloudflare Account ID"
+                            value={d1AccountId}
+                            onChange={setD1AccountId}
+                            placeholder="32-char Account ID"
+                            theme={theme}
+                          />
+                          <InputField
+                            label="D1 Database ID"
+                            value={d1DatabaseId}
+                            onChange={setD1DatabaseId}
+                            placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                            theme={theme}
+                          />
+                          <InputField
+                            label="Cloudflare API Token (D1 Edit)"
+                            value={d1ApiToken}
+                            onChange={setD1ApiToken}
+                            placeholder="API Token"
+                            type="password"
+                            theme={theme}
+                          />
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    {dbTestMsg ? (
+                      <p
+                        className="text-[11.5px] font-bold mb-2.5 p-2 rounded-lg"
+                        style={{
+                          backgroundColor: dbTestMsg.ok ? "#ECFDF5" : "#FFF1F2",
+                          color: dbTestMsg.ok ? "#059669" : "#E11D48",
+                        }}
+                      >
+                        {dbTestMsg.text}
+                      </p>
+                    ) : null}
+
+                    <div className="flex items-center justify-between gap-2">
+                      {infraStatus.database.configured ? (
+                        <button
+                          type="button"
+                          disabled={dbBusy}
+                          onClick={() => void handleUnbindDatabase()}
+                          className="px-3 py-2 text-[12px] font-bold bg-[#FFF0F0] text-[#E6675B] cursor-pointer"
+                          style={{ borderRadius: 10 }}
+                        >
+                          {t("unbindBtn")}
+                        </button>
+                      ) : (
+                        <span />
+                      )}
+                      <button
+                        type="button"
+                        disabled={dbBusy}
+                        onClick={() => void handleSaveDatabase()}
+                        className="px-4 py-2 text-[12px] font-extrabold cursor-pointer disabled:opacity-60 transition-transform active:scale-95"
+                        style={{
+                          backgroundColor: theme.primary,
+                          color: primaryContrast,
+                          borderRadius: 10,
+                        }}
+                      >
+                        {dbBusy ? "..." : t("saveAndTestBtn")}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* FORM 2: External Free Object Storage Bucket Form */}
+                <div
+                  className="p-3.5 rounded-xl border flex flex-col justify-between gap-3"
+                  style={{
+                    backgroundColor: theme.background,
+                    borderColor: theme.border,
+                  }}
+                >
+                  <div className="space-y-3">
+                    <div>
+                      <h4 className="text-[14px] font-black" style={{ color: theme.text }}>
+                        {t("bucketModalTitle")}
+                      </h4>
+                      <p className="text-[11px] mt-0.5" style={{ color: theme.subText }}>
+                        {t("bucketModalDesc")}
+                      </p>
+                    </div>
+
+                    {/* 7 Storage Bucket Presets */}
+                    <div className="flex flex-wrap gap-1.5">
+                      {STORAGE_PRESETS.map((preset) => {
+                        const selected = s3Provider === preset.label;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => {
+                              setS3Provider(preset.label);
+                              setS3Endpoint(preset.endpointHint);
+                              setS3Region(preset.regionHint);
+                              setS3ForcePathStyle(preset.forcePathStyle);
+                              setBucketTestMsg(null);
+                            }}
+                            className="px-2.5 py-1 text-[11px] font-extrabold cursor-pointer transition-colors"
+                            style={{
+                              backgroundColor: selected ? theme.primary : theme.accentSoft,
+                              color: selected ? primaryContrast : theme.accent,
+                              borderRadius: 8,
+                            }}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Selected Storage Provider Guide */}
+                    <div
+                      className="p-2.5 rounded-lg text-[11px] leading-[17px] border"
+                      style={{
+                        backgroundColor: theme.cardBg,
+                        borderColor: theme.border,
+                        color: theme.subText,
+                      }}
+                    >
+                      <div className="font-extrabold mb-0.5" style={{ color: theme.text }}>
+                        {activeStoragePreset.label} · {activeStoragePreset.freeTier}
+                      </div>
+                      <p>{activeStoragePreset.guide}</p>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <InputField
+                        label="Endpoint (S3 / R2 / Supabase / B2 / Kodo / COS / OSS)"
+                        value={s3Endpoint}
+                        onChange={setS3Endpoint}
+                        placeholder={activeStoragePreset.endpointHint}
+                        theme={theme}
+                      />
+                      <div className="grid grid-cols-2 gap-2">
+                        <InputField
+                          label="Bucket Name"
+                          value={s3Bucket}
+                          onChange={setS3Bucket}
+                          placeholder="blogverse-media"
+                          theme={theme}
+                        />
+                        <InputField
+                          label="Region"
+                          value={s3Region}
+                          onChange={setS3Region}
+                          placeholder={activeStoragePreset.regionHint}
+                          theme={theme}
+                        />
+                      </div>
+                      <InputField
+                        label="Access Key ID"
+                        value={s3AccessKeyId}
+                        onChange={setS3AccessKeyId}
+                        placeholder="AccessKeyId"
+                        theme={theme}
+                      />
+                      <InputField
+                        label="Secret Access Key"
+                        value={s3SecretKey}
+                        onChange={setS3SecretKey}
+                        placeholder="SecretAccessKey"
+                        type="password"
+                        theme={theme}
+                      />
+                      <InputField
+                        label="Public CDN Base URL (可选 · 绑定外链加速域名)"
+                        value={s3PublicBaseUrl}
+                        onChange={setS3PublicBaseUrl}
+                        placeholder="https://cdn.yourdomain.com"
+                        theme={theme}
+                      />
+                      <label
+                        className="flex items-center gap-2 text-[11.5px] font-bold cursor-pointer"
+                        style={{ color: theme.text }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={s3ForcePathStyle}
+                          onChange={(e) => setS3ForcePathStyle(e.target.checked)}
+                        />
+                        <span>Force Path-Style URL（R2 / Supabase / MinIO 推荐开启）</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div>
+                    {bucketTestMsg ? (
+                      <p
+                        className="text-[11.5px] font-bold mb-2.5 p-2 rounded-lg"
+                        style={{
+                          backgroundColor: bucketTestMsg.ok ? "#ECFDF5" : "#FFF1F2",
+                          color: bucketTestMsg.ok ? "#059669" : "#E11D48",
+                        }}
+                      >
+                        {bucketTestMsg.text}
+                      </p>
+                    ) : null}
+
+                    <div className="flex items-center justify-between gap-2">
+                      {infraStatus.bucket.configured ? (
+                        <button
+                          type="button"
+                          disabled={bucketBusy}
+                          onClick={() => void handleUnbindBucket()}
+                          className="px-3 py-2 text-[12px] font-bold bg-[#FFF0F0] text-[#E6675B] cursor-pointer"
+                          style={{ borderRadius: 10 }}
+                        >
+                          {t("unbindBtn")}
+                        </button>
+                      ) : (
+                        <span />
+                      )}
+                      <button
+                        type="button"
+                        disabled={bucketBusy}
+                        onClick={() => void handleSaveBucket()}
+                        className="px-4 py-2 text-[12px] font-extrabold cursor-pointer disabled:opacity-60 transition-transform active:scale-95"
+                        style={{
+                          backgroundColor: theme.primary,
+                          color: primaryContrast,
+                          borderRadius: 10,
+                        }}
+                      >
+                        {bucketBusy ? "..." : t("saveAndTestBtn")}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : null}
+      </section>
 
       {/* Pages Static Upload Bundle & Guide Card */}
       <section
@@ -1152,253 +1814,7 @@ export function ProfilePage() {
         </div>
       </section>
 
-      {/* Object Storage Binding Modal */}
-      {showBucketModal ? (
-        <ModalDialog
-          title={t("bucketModalTitle")}
-          onClose={() => setShowBucketModal(false)}
-          cardBg={theme.cardBg}
-          textColor={theme.text}
-          subTextColor={theme.subText}
-          borderRadius={theme.borderRadius}
-          wide
-        >
-          <p className="text-[12px] leading-[18px] mb-3" style={{ color: theme.subText }}>
-            {t("bucketModalDesc")}
-          </p>
 
-          <div className="flex flex-wrap gap-1.5 mb-3">
-            {STORAGE_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => {
-                  setS3Provider(preset.label);
-                  setS3Endpoint(preset.endpointHint);
-                  setS3Region(preset.regionHint);
-                  setS3ForcePathStyle(preset.forcePathStyle);
-                }}
-                className="px-2.5 py-1 text-[11px] font-extrabold cursor-pointer"
-                style={{
-                  backgroundColor: s3Provider === preset.label ? theme.primary : theme.accentSoft,
-                  color: s3Provider === preset.label ? primaryContrast : theme.accent,
-                  borderRadius: 8,
-                }}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="space-y-2.5">
-            <InputField
-              label="Endpoint (S3 / R2 / COS / OSS)"
-              value={s3Endpoint}
-              onChange={setS3Endpoint}
-              placeholder="https://<account>.r2.cloudflarestorage.com"
-              theme={theme}
-            />
-            <div className="grid grid-cols-2 gap-2">
-              <InputField
-                label="Bucket Name"
-                value={s3Bucket}
-                onChange={setS3Bucket}
-                placeholder="blogverse-media"
-                theme={theme}
-              />
-              <InputField
-                label="Region"
-                value={s3Region}
-                onChange={setS3Region}
-                placeholder="auto / ap-shanghai"
-                theme={theme}
-              />
-            </div>
-            <InputField
-              label="Access Key ID"
-              value={s3AccessKeyId}
-              onChange={setS3AccessKeyId}
-              placeholder="AccessKeyId"
-              theme={theme}
-            />
-            <InputField
-              label="Secret Access Key"
-              value={s3SecretKey}
-              onChange={setS3SecretKey}
-              placeholder="SecretAccessKey"
-              type="password"
-              theme={theme}
-            />
-            <InputField
-              label="Public CDN Base URL (Optional)"
-              value={s3PublicBaseUrl}
-              onChange={setS3PublicBaseUrl}
-              placeholder="https://cdn.yourdomain.com"
-              theme={theme}
-            />
-            <label className="flex items-center gap-2 text-[12px] font-bold cursor-pointer" style={{ color: theme.text }}>
-              <input
-                type="checkbox"
-                checked={s3ForcePathStyle}
-                onChange={(e) => setS3ForcePathStyle(e.target.checked)}
-              />
-              <span>Force Path-Style URL (recommended for R2 & MinIO)</span>
-            </label>
-          </div>
-
-          {bucketTestMsg ? (
-            <p
-              className="text-[12px] font-bold mt-3 p-2 rounded-lg"
-              style={{
-                backgroundColor: bucketTestMsg.ok ? "#ECFDF5" : "#FFF1F2",
-                color: bucketTestMsg.ok ? "#059669" : "#E11D48",
-              }}
-            >
-              {bucketTestMsg.text}
-            </p>
-          ) : null}
-
-          <div className="flex items-center justify-between gap-2 mt-4">
-            {infraStatus.bucket.configured ? (
-              <button
-                type="button"
-                disabled={bucketBusy}
-                onClick={() => void handleUnbindBucket()}
-                className="px-3 py-2 text-[12px] font-bold bg-[#FFF0F0] text-[#E6675B] cursor-pointer"
-                style={{ borderRadius: 10 }}
-              >
-                {t("unbindBtn")}
-              </button>
-            ) : <span />}
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowBucketModal(false)}
-                className="px-3.5 py-2 text-[12px] font-bold cursor-pointer"
-                style={{
-                  borderColor: theme.border,
-                  borderWidth: 1,
-                  borderStyle: "solid",
-                  borderRadius: 10,
-                  color: theme.subText,
-                }}
-              >
-                {t("cancelButton")}
-              </button>
-              <button
-                type="button"
-                disabled={bucketBusy}
-                onClick={() => void handleSaveBucket()}
-                className="px-4 py-2 text-[12px] font-extrabold cursor-pointer disabled:opacity-60"
-                style={{
-                  backgroundColor: theme.primary,
-                  color: primaryContrast,
-                  borderRadius: 10,
-                }}
-              >
-                {t("saveAndTestBtn")}
-              </button>
-            </div>
-          </div>
-        </ModalDialog>
-      ) : null}
-
-      {/* Cloudflare D1 Database Binding Modal */}
-      {showDbModal ? (
-        <ModalDialog
-          title={t("dbModalTitle")}
-          onClose={() => setShowDbModal(false)}
-          cardBg={theme.cardBg}
-          textColor={theme.text}
-          subTextColor={theme.subText}
-          borderRadius={theme.borderRadius}
-          wide
-        >
-          <p className="text-[12px] leading-[18px] mb-3" style={{ color: theme.subText }}>
-            {t("dbModalDesc")}
-          </p>
-
-          <div className="space-y-2.5">
-            <InputField
-              label="Cloudflare Account ID"
-              value={d1AccountId}
-              onChange={setD1AccountId}
-              placeholder="32-char Account ID"
-              theme={theme}
-            />
-            <InputField
-              label="D1 Database ID"
-              value={d1DatabaseId}
-              onChange={setD1DatabaseId}
-              placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-              theme={theme}
-            />
-            <InputField
-              label="Cloudflare API Token (D1 Edit)"
-              value={d1ApiToken}
-              onChange={setD1ApiToken}
-              placeholder="API Token"
-              type="password"
-              theme={theme}
-            />
-          </div>
-
-          {dbTestMsg ? (
-            <p
-              className="text-[12px] font-bold mt-3 p-2 rounded-lg"
-              style={{
-                backgroundColor: dbTestMsg.ok ? "#ECFDF5" : "#FFF1F2",
-                color: dbTestMsg.ok ? "#059669" : "#E11D48",
-              }}
-            >
-              {dbTestMsg.text}
-            </p>
-          ) : null}
-
-          <div className="flex items-center justify-between gap-2 mt-4">
-            {infraStatus.database.configured ? (
-              <button
-                type="button"
-                disabled={dbBusy}
-                onClick={() => void handleUnbindD1()}
-                className="px-3 py-2 text-[12px] font-bold bg-[#FFF0F0] text-[#E6675B] cursor-pointer"
-                style={{ borderRadius: 10 }}
-              >
-                {t("unbindBtn")}
-              </button>
-            ) : <span />}
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowDbModal(false)}
-                className="px-3.5 py-2 text-[12px] font-bold cursor-pointer"
-                style={{
-                  borderColor: theme.border,
-                  borderWidth: 1,
-                  borderStyle: "solid",
-                  borderRadius: 10,
-                  color: theme.subText,
-                }}
-              >
-                {t("cancelButton")}
-              </button>
-              <button
-                type="button"
-                disabled={dbBusy}
-                onClick={() => void handleSaveD1()}
-                className="px-4 py-2 text-[12px] font-extrabold cursor-pointer disabled:opacity-60"
-                style={{
-                  backgroundColor: theme.primary,
-                  color: primaryContrast,
-                  borderRadius: 10,
-                }}
-              >
-                {t("saveAndTestBtn")}
-              </button>
-            </div>
-          </div>
-        </ModalDialog>
-      ) : null}
 
       {/* Pages & Docker Multi-Cloud Deployment Guide Modal */}
       {showPagesGuideModal ? (

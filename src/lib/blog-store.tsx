@@ -27,6 +27,14 @@ export interface BlogDraft {
 
 export type LayoutMode = "mobile" | "desktop";
 
+export type DatabaseProviderId =
+  | "d1"
+  | "supabase"
+  | "neon"
+  | "turso"
+  | "tidb"
+  | "planetscale";
+
 export interface InfraProbeStatus {
   loading: boolean;
   lastCheckedAt: number | null;
@@ -34,6 +42,7 @@ export interface InfraProbeStatus {
     configured: boolean;
     connected: boolean;
     provider: string;
+    providerId?: DatabaseProviderId;
     label: string;
     latencyMs?: number;
     databaseIdMasked?: string;
@@ -65,6 +74,22 @@ export interface D1BindInput {
   accountId: string;
   databaseId: string;
   apiToken: string;
+}
+
+export interface ExternalDatabaseBindInput {
+  provider: DatabaseProviderId;
+  accountId?: string;
+  databaseId?: string;
+  apiToken?: string;
+  supabaseUrl?: string;
+  supabaseKey?: string;
+  connectionString?: string;
+  tursoUrl?: string;
+  tursoToken?: string;
+  host?: string;
+  username?: string;
+  password?: string;
+  database?: string;
 }
 
 const STORAGE_KEYS = {
@@ -167,6 +192,8 @@ interface BlogStoreValue {
   refreshInfraStatus: () => Promise<void>;
   bindObjectStorage: (input: ObjectStorageBindInput) => Promise<{ ok: boolean; message: string }>;
   unbindObjectStorage: () => Promise<{ ok: boolean; message: string }>;
+  bindDatabase: (input: ExternalDatabaseBindInput) => Promise<{ ok: boolean; message: string }>;
+  unbindDatabase: () => Promise<{ ok: boolean; message: string }>;
   bindD1Database: (input: D1BindInput) => Promise<{ ok: boolean; message: string }>;
   unbindD1Database: () => Promise<{ ok: boolean; message: string }>;
   uploadImageAsset: (dataUrl: string) => Promise<string>;
@@ -386,7 +413,13 @@ export function BlogProvider({ children }: { children: ReactNode }) {
           : null,
       )
       .then((json) => {
-        if (json && json.ok && (json.source === "d1" || json.source === "file" || json.source === "kv")) {
+        if (
+          json &&
+          json.ok &&
+          ["d1", "supabase", "neon", "turso", "tidb", "planetscale", "file", "kv"].includes(
+            String(json.source),
+          )
+        ) {
           setSyncStatus("success");
         }
       })
@@ -707,6 +740,13 @@ export function BlogProvider({ children }: { children: ReactNode }) {
         },
         body: JSON.stringify(input),
       });
+      const ctype = res.headers.get("content-type") || "";
+      if (!ctype.includes("application/json")) {
+        return {
+          ok: false,
+          message: "当前为纯静态托管环境，请部署在 Docker / VPS / Node 全栈环境以使用在线存储桶探测与绑定",
+        };
+      }
       const json = await res.json();
       await refreshInfraStatus();
       return {
@@ -731,6 +771,10 @@ export function BlogProvider({ children }: { children: ReactNode }) {
         },
         body: JSON.stringify({ clear: true }),
       });
+      const ctype = res.headers.get("content-type") || "";
+      if (!ctype.includes("application/json")) {
+        return { ok: false, message: "Static hosting does not support server config endpoints" };
+      }
       const json = await res.json();
       await refreshInfraStatus();
       return { ok: Boolean(res.ok && json.ok), message: json.message || "Unbound" };
@@ -739,9 +783,11 @@ export function BlogProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const bindD1Database = async (input: D1BindInput): Promise<{ ok: boolean; message: string }> => {
+  const bindDatabase = async (
+    input: ExternalDatabaseBindInput,
+  ): Promise<{ ok: boolean; message: string }> => {
     try {
-      const res = await fetch("/api/admin/d1-config", {
+      const res = await fetch("/api/admin/database-config", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -749,6 +795,13 @@ export function BlogProvider({ children }: { children: ReactNode }) {
         },
         body: JSON.stringify(input),
       });
+      const ctype = res.headers.get("content-type") || "";
+      if (!ctype.includes("application/json")) {
+        return {
+          ok: false,
+          message: "当前为纯静态托管环境，请部署在 Docker / VPS / Node 全栈环境以使用在线数据库热绑定",
+        };
+      }
       const json = await res.json();
       await refreshInfraStatus();
       return {
@@ -763,9 +816,9 @@ export function BlogProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const unbindD1Database = async (): Promise<{ ok: boolean; message: string }> => {
+  const unbindDatabase = async (): Promise<{ ok: boolean; message: string }> => {
     try {
-      const res = await fetch("/api/admin/d1-config", {
+      const res = await fetch("/api/admin/database-config", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -773,12 +826,24 @@ export function BlogProvider({ children }: { children: ReactNode }) {
         },
         body: JSON.stringify({ clear: true }),
       });
+      const ctype = res.headers.get("content-type") || "";
+      if (!ctype.includes("application/json")) {
+        return { ok: false, message: "Static hosting does not support server config endpoints" };
+      }
       const json = await res.json();
       await refreshInfraStatus();
       return { ok: Boolean(res.ok && json.ok), message: json.message || "Unbound" };
     } catch (err: unknown) {
       return { ok: false, message: err instanceof Error ? err.message : "Network error" };
     }
+  };
+
+  const bindD1Database = async (input: D1BindInput): Promise<{ ok: boolean; message: string }> => {
+    return bindDatabase({ provider: "d1", ...input });
+  };
+
+  const unbindD1Database = async (): Promise<{ ok: boolean; message: string }> => {
+    return unbindDatabase();
   };
 
   const uploadImageAsset = async (dataUrl: string): Promise<string> => {
@@ -854,6 +919,8 @@ export function BlogProvider({ children }: { children: ReactNode }) {
       refreshInfraStatus,
       bindObjectStorage,
       unbindObjectStorage,
+      bindDatabase,
+      unbindDatabase,
       bindD1Database,
       unbindD1Database,
       uploadImageAsset,
