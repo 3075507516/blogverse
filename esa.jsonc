@@ -1,6 +1,7 @@
 {
   "name": "blogverse",
-  "installCommand": "npm install --no-audit --no-fund",
+  "entry": "./esa-function.js",
+  "installCommand": "npm install",
   "buildCommand": "npm run build",
   "assets": {
     "directory": "./dist",

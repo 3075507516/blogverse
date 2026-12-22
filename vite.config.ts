@@ -1,3 +1,4 @@
+import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import tailwindcss from "@tailwindcss/vite";
@@ -14,9 +15,23 @@ function normalizeBasePath(raw?: string): string {
   return base;
 }
 
+function emitSpa404Plugin() {
+  return {
+    name: "emit-spa-404",
+    closeBundle() {
+      const distDir = path.resolve(__dirname, "dist");
+      const indexFile = path.join(distDir, "index.html");
+      const notFoundFile = path.join(distDir, "404.html");
+      if (fs.existsSync(indexFile)) {
+        fs.copyFileSync(indexFile, notFoundFile);
+      }
+    },
+  };
+}
+
 export default defineConfig({
   base: normalizeBasePath(process.env.VITE_BASE_URL || process.env.EXPO_BASE_URL),
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), emitSpa404Plugin()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),

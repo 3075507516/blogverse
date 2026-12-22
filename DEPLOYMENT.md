@@ -29,19 +29,20 @@
 
 ## 二、阿里云 Pages (ESA Pages) 与 OSS 部署指南（已修复拉取构建失败）
 
-### 为什么此前在阿里云 ESA Pages 拉取 GitHub 会构建失败？已全面解决：
-1. **缺少 `esa.jsonc` 导致构建指令或输出目录误判**：现已在根目录添加标准 `esa.jsonc`，明确指定：
-   - `"installCommand": "npm install --no-audit --no-fund"`（使用 Node 原生 `npm` + 同步的 `package-lock.json`，避免缺少 `pnpm`/`bun` 或 `corepack` 报错）
-   - `"buildCommand": "npm run build"`
+### 为什么此前在阿里云 ESA Pages 拉取 GitHub 会报错失败？已全面解决：
+1. **报错“既没有找到静态网页文件（assets），也没有找到边缘函数入口文件（function js）”**：现已在根目录同时配置 **`esa.jsonc`** 与边缘函数入口 **`esa-function.js`**：
+   - `"entry": "./esa-function.js"`（提供合法的 ESA 边缘函数入口，处理 `/api/health`、`/api/status`、`/api/auth`、`/api/sync` 并将静态资源交给 `env.Assets.fetch(request)`）
+   - `"installCommand": "npm install"`（使用 Node 原生 `npm` + 同步的 `package-lock.json`，避免缺少 `pnpm`/`bun` 或 `corepack` 报错）
+   - `"buildCommand": "npm run build"`（构建时自动输出 `./dist/index.html`、`./dist/404.html`、`./dist/assets/*`）
    - `"assets.directory": "./dist"`
    - `"assets.notFoundStrategy": "singlePageApplication"`（解决 SPA 刷新 404）
 2. **Node.js 版本要求**：Vite 8 与 Tailwind CSS v4 需要 **Node.js `>=20.19.0`（推荐 `22`）**。仓库已配置 `.node-version`、`engines` 与 `.nvmrc`，但部分 ESA 控制台新建项目默认仍可能选 Node 18，**请在 ESA 控制台确认将 Node 版本切换为 `20.x` 或 `22.x`**。
 
 ### 方式 A：阿里云 ESA Pages 关联 GitHub 自动拉取
-1. 将最新代码（包含 `esa.jsonc`、`package-lock.json`、`package.json`）推送到 GitHub。
-2. 登录阿里云控制台 → **边缘安全加速 ESA → Pages → 创建项目 → 连接 Git 仓库**。
-3. 确认构建环境 Node 版本为 **20.x / 22.x**（构建命令与输出目录 `./dist` 将由 `esa.jsonc` 自动读取）。
-4. 环境变量（可选）：`VITE_PASSWORD=您的密码`。点击部署即可上线。
+1. 将最新代码（包含 `esa.jsonc`、`esa-function.js`、`vite.config.ts`、`package-lock.json`、`package.json`）推送到 GitHub。
+2. 登录阿里云控制台 → **边缘安全加速 ESA → Pages → 创建项目 → 连接 Git 仓库**，根目录保持 `/`。
+3. 确认构建环境 Node 版本为 **20.x / 22.x**（构建命令 `npm run build` 与输出目录 `./dist` 将由 `esa.jsonc` 自动读取）。
+4. 环境变量（可选）：`VITE_PASSWORD=您的密码`（或 `PASSWORD=您的密码`）。点击部署即可上线。
 
 ### 方式 B：阿里云 OSS 静态页面上传
 1. 在应用内 **「我的 → Pages 静态上传包与部署指南」** 下载 `blogverse-pages-dist.zip` 并解压。

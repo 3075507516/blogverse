@@ -19,7 +19,7 @@
 
 | 部署平台 | 配置文件 | Node 版本 | 安装命令 | 构建命令 | 输出目录 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **阿里云 ESA Pages** | `esa.jsonc` | `20.19+` / `22` | `npm install --no-audit --no-fund` | `npm run build` | `./dist` | 已内置 `esa.jsonc` 与 SPA 回退，请在控制台选 Node 20/22 |
+| **阿里云 ESA Pages** | `esa.jsonc` + `esa-function.js` | `20.19+` / `22` | `npm install` | `npm run build` | `./dist` | 已内置边缘入口与 SPA 回退，请在控制台选 Node 20/22 |
 | **Cloudflare Pages** | `wrangler.jsonc` | `22`（自动） | `pnpm install`（自动） | `npm run build`（兼容 `pnpm build:web`） | `dist` | 自带 `/functions/api/*`，可选绑定 `DB` / `BUCKET` / `KV` |
 | **GitHub Pages** | `.github/workflows/pages.yml` | `22`（自动） | `npm install --no-audit --no-fund` | 自动执行 | 自动发布 | 仓库 Settings → Pages → Source 选 **GitHub Actions** |
 | **腾讯云 EdgeOne Pages** | — | `20+` / `22` | `npm install` | `npm run build` | `dist` | 也支持直接上传 `blogverse-pages-dist.zip` 解压产物 |
@@ -120,19 +120,20 @@ PASSWORD=您的管理密码 docker compose up -d --build
 
 ## 四、阿里云 Pages / Cloudflare Pages / GitHub Pages 部署步骤
 
-### 1. 阿里云 ESA Pages（已修复 Git 拉取构建失败）
-仓库根目录已内置 **`esa.jsonc`**：
-- `installCommand`: `npm install --no-audit --no-fund`
-- `buildCommand`: `npm run build`
+### 1. 阿里云 ESA Pages（已修复 Git 拉取构建与 assets/function.js 缺失报错）
+仓库根目录已内置 **`esa.jsonc`** 与边缘函数入口 **`esa-function.js`**：
+- `entry`: `./esa-function.js`（同时解决 ESA 校验“既没有找到静态网页文件（assets），也没有找到边缘函数入口文件（function js）”报错）
+- `installCommand`: `npm install`
+- `buildCommand`: `npm run build`（自动生成 `./dist/index.html`、`./dist/404.html`、`./dist/assets/*`）
 - `assets.directory`: `./dist`
 - `assets.notFoundStrategy`: `singlePageApplication`
 
 **操作步骤**：
-1. 将最新代码推送到 GitHub（确保包含 `esa.jsonc` 和 `package-lock.json`）。
-2. 登录 **阿里云控制台 → 边缘安全加速 ESA → Pages → 创建项目 → 关联 Git 仓库**。
-3. 在构建设置中确认 **Node.js 版本选择 `20.x` 或 `22.x`**（勿选 Node 18，Vite 8 需要 Node >= 20.19），其余参数 `esa.jsonc` 会自动接管。
-4. 可选环境变量：`VITE_PASSWORD=您的密码`。点击部署即可上线。
-*(如需使用阿里云 OSS 静态托管，可在应用内下载 `blogverse-pages-dist.zip`，解压后上传至公共读 Bucket 根目录，静态页面首页与 404 均填 `index.html` / `404.html`。)*
+1. 将最新代码推送到 GitHub（确保包含 `esa.jsonc`、`esa-function.js`、`vite.config.ts` 和 `package-lock.json`）。
+2. 登录 **阿里云控制台 → 边缘安全加速 ESA → Pages → 创建项目 → 关联 Git 仓库**，确认根目录为 `/`（不要选子目录）。
+3. 在构建设置中确认 **Node.js 版本选择 `20.x` 或 `22.x`**（勿选 Node 18，Vite 8 需要 Node >= 20.19），构建命令 `npm run build`、输出目录 `./dist`。
+4. 可选环境变量：`VITE_PASSWORD=您的密码`（或 `PASSWORD=您的密码`）。点击部署即可上线。
+*(如在 ESA Pages 使用“直接上传”，请上传解压 `blogverse-pages-dist.zip` 后的根目录文件，确保 `index.html` 位于上传目录最顶层。阿里云 OSS 静态托管请开启静态页面，首页填 `index.html`、404 填 `404.html`。)*
 
 ### 2. Cloudflare Pages
 - **关联 Git 自动构建**：构建命令填 `npm run build`（亦兼容 `pnpm build:web`），输出目录填 `dist`。仓库已同步 `pnpm@10.11.1` 锁文件，解决 `ERR_PNPM_OUTDATED_LOCKFILE`。
