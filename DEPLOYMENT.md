@@ -36,12 +36,12 @@
    - `"buildCommand": "npm run build"`（构建时自动输出 `./dist/index.html`、`./dist/404.html`、`./dist/assets/*`）
    - `"assets.directory": "./dist"`
    - `"assets.notFoundStrategy": "singlePageApplication"`（解决 SPA 刷新 404）
-2. **Node.js 版本要求**：Vite 8 与 Tailwind CSS v4 需要 **Node.js `>=20.19.0`（推荐 `22`）**。仓库已配置 `.node-version`、`engines` 与 `.nvmrc`，但部分 ESA 控制台新建项目默认仍可能选 Node 18，**请在 ESA 控制台确认将 Node 版本切换为 `20.x` 或 `22.x`**。
+2. **Node.js 版本与锁文件一致性（关键）**：Vite 8 / Rolldown / `@vitejs/plugin-react` v6 需要 **Node.js `^20.19.0 || >=22.12.0`**。现已将 `package.json` `engines.node` 调整为 `">=22.12.0"`（与 `.node-version` / `.nvmrc` / `Dockerfile` 保持一致），重新生成包含完整 `resolved` 与 `integrity` 校验信息的 `package-lock.json`，并移除多余的 `bun.lock`，彻底避免 ESA 误选旧版 Node 20.x/18.x 或误识别包管理器导致安装/构建失败。
 
 ### 方式 A：阿里云 ESA Pages 关联 GitHub 自动拉取
 1. 将最新代码（包含 `esa.jsonc`、`esa-function.js`、`vite.config.ts`、`package-lock.json`、`package.json`）推送到 GitHub。
 2. 登录阿里云控制台 → **边缘安全加速 ESA → Pages → 创建项目 → 连接 Git 仓库**，根目录保持 `/`。
-3. 确认构建环境 Node 版本为 **20.x / 22.x**（构建命令 `npm run build` 与输出目录 `./dist` 将由 `esa.jsonc` 自动读取）。
+3. 确认构建环境 Node 版本为 **22.x**（构建命令 `npm run build` 与输出目录 `./dist` 将由 `esa.jsonc` 自动读取）。
 4. 环境变量（可选）：`VITE_PASSWORD=您的密码`（或 `PASSWORD=您的密码`）。点击部署即可上线。
 
 ### 方式 B：阿里云 OSS 静态页面上传

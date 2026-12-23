@@ -1,20 +1,48 @@
 /**
  * Aliyun ESA Pages / Edge Routine entry function.
  *
- * Serves lightweight edge health/status/auth responses for /api/* routes
- * and delegates all static site & SPA requests to env.Assets.fetch(request).
+ * Uses pure Web Standard APIs (new Response + JSON.stringify) for maximum
+ * compatibility across Aliyun ESA Edge Function & Pages runtimes.
+ * Handles lightweight /api/* endpoints and delegates all static site & SPA
+ * requests to env.Assets.fetch(request).
  */
+
+function jsonResponse(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+    },
+  });
+}
+
+function resolveEnv(arg2, arg3) {
+  if (arg2 && arg2.Assets && typeof arg2.Assets.fetch === "function") {
+    return arg2;
+  }
+  if (arg3 && arg3.Assets && typeof arg3.Assets.fetch === "function") {
+    return arg3;
+  }
+  if (arg2 && (arg2.PASSWORD || arg2.ADMIN_PASSWORD || arg2.VITE_PASSWORD)) {
+    return arg2;
+  }
+  if (arg3 && (arg3.PASSWORD || arg3.ADMIN_PASSWORD || arg3.VITE_PASSWORD)) {
+    return arg3;
+  }
+  return arg2 || arg3 || {};
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, arg2, arg3) {
+    const env = resolveEnv(arg2, arg3);
     const url = new URL(request.url);
     const pathname = url.pathname;
-    const method = request.method.toUpperCase();
+    const method = (request.method || "GET").toUpperCase();
     const expectedPassword =
-      (env && (env.PASSWORD || env.ADMIN_PASSWORD || env.VITE_PASSWORD)) ||
-      "123456";
+      env.PASSWORD || env.ADMIN_PASSWORD || env.VITE_PASSWORD || "123456";
 
     if (pathname === "/api/health") {
-      return Response.json({
+      return jsonResponse({
         ok: true,
         runtime: "aliyun-esa-pages",
         timestamp: Date.now(),
@@ -22,7 +50,7 @@ export default {
     }
 
     if (pathname === "/api/status") {
-      return Response.json({
+      return jsonResponse({
         ok: true,
         runtime: "aliyun-esa-pages",
         timestamp: Date.now(),
@@ -30,13 +58,15 @@ export default {
           configured: false,
           connected: false,
           provider: "Aliyun ESA Pages Local Mode",
-          label: "Static edge mode (use Docker/Fly.io or Cloudflare Pages for server DB binding)",
+          label:
+            "Static edge mode (use Docker/Fly.io or Cloudflare Pages for server DB binding)",
         },
         bucket: {
           configured: false,
           connected: false,
           provider: "Not Bound",
-          label: "Static edge mode (use Docker/Fly.io or Cloudflare Pages for S3/R2 binding)",
+          label:
+            "Static edge mode (use Docker/Fly.io or Cloudflare Pages for S3/R2 binding)",
         },
       });
     }
@@ -45,23 +75,17 @@ export default {
       try {
         const body = await request.json();
         if (body && body.password === expectedPassword) {
-          return Response.json({ ok: true, message: "Authentication successful" });
+          return jsonResponse({ ok: true, message: "Authentication successful" });
         }
-        return Response.json(
-          { ok: false, error: "Invalid password" },
-          { status: 401 },
-        );
+        return jsonResponse({ ok: false, error: "Invalid password" }, 401);
       } catch {
-        return Response.json(
-          { ok: false, error: "Invalid request body" },
-          { status: 400 },
-        );
+        return jsonResponse({ ok: false, error: "Invalid request body" }, 400);
       }
     }
 
     if (pathname === "/api/sync") {
       if (method === "GET") {
-        return Response.json({
+        return jsonResponse({
           ok: true,
           source: "local",
           articles: null,
@@ -71,12 +95,12 @@ export default {
       if (method === "POST") {
         const authHeader = request.headers.get("x-admin-password") || "";
         if (authHeader !== expectedPassword) {
-          return Response.json(
+          return jsonResponse(
             { ok: false, error: "Unauthorized: Invalid password" },
-            { status: 401 },
+            401,
           );
         }
-        return Response.json({
+        return jsonResponse({
           ok: true,
           syncedTo: "local",
           timestamp: Date.now(),
@@ -85,13 +109,13 @@ export default {
     }
 
     if (pathname.startsWith("/api/")) {
-      return Response.json(
+      return jsonResponse(
         {
           ok: false,
           error:
             "This API endpoint requires the Node.js/Docker server or Cloudflare Pages Functions runtime.",
         },
-        { status: 501 },
+        501,
       );
     }
 

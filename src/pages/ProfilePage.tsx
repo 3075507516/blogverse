@@ -1884,7 +1884,7 @@ export function ProfilePage() {
             ) : guideTab === "aliyun" ? (
               <>
                 <p className="font-extrabold">阿里云 ESA Pages / OSS 静态托管（已内置 esa.jsonc 与 esa-function.js）：</p>
-                <p>1. <strong>阿里云 ESA Pages（Git 自动拉取）</strong>：仓库已内置 <code>esa.jsonc</code> 与入口 <code>esa-function.js</code>（自动指定 <code>npm install</code>、<code>npm run build</code>、输出目录 <code>./dist</code> 与 SPA 路由回退，解决 assets/function.js 缺失报错）。请在控制台确认根目录为 <code>/</code>，Node 版本选 <strong>20.x 或 22.x</strong>（勿用 Node 18）。</p>
+                <p>1. <strong>阿里云 ESA Pages（Git 自动拉取）</strong>：仓库已内置 <code>esa.jsonc</code> 与入口 <code>esa-function.js</code>（自动指定 <code>npm install</code>、<code>npm run build</code>、输出目录 <code>./dist</code> 与 SPA 路由回退，解决 assets/function.js 缺失报错）。请在控制台确认根目录为 <code>/</code>，Node 版本选 <strong>22.x</strong>（已锁定 <code>&gt;=22.12.0</code>，勿用 Node 18）。</p>
                 <p>2. <strong>阿里云 OSS / 直接上传</strong>：新建公共读 Bucket → 数据管理 → 静态页面 → 默认首页填 <code>index.html</code>，默认 404 页填 <code>404.html</code>，确保上传内容最顶层直接包含 <code>index.html</code>。</p>
                 <p>3. 上传解压后的全部文件至 Bucket 根目录，或使用 <code>ossutil cp -r dist/ oss://bucket-name/ --update</code>。</p>
               </>
