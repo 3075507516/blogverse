@@ -57,7 +57,9 @@ export function GlobalBackgroundContainer({ children }: { children: ReactNode })
         <>
           <div
             className="fixed inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
-            style={{ backgroundImage: `url(${customBackground})` }}
+            style={{
+              backgroundImage: `url("${customBackground.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "")}")`,
+            }}
           />
           <div
             className="fixed inset-0 pointer-events-none"

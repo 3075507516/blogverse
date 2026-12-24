@@ -53,6 +53,7 @@ export interface PersistedBackendConfig {
   objectStorage?: ObjectStorageConfig | null;
   d1Database?: D1DatabaseConfig | null;
   database?: ExternalDatabaseConfig | null;
+  adminPassword?: string;
 }
 
 export function resolveEffectiveDatabaseConfig(

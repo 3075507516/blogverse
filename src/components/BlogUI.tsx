@@ -126,26 +126,34 @@ export function ArticleCard({
           }
         }}
         aria-label={article.title}
-        className="flex cursor-pointer text-start"
+        className={
+          hasCustomImages
+            ? "flex flex-col gap-3 cursor-pointer text-start"
+            : "flex cursor-pointer text-start"
+        }
       >
         {hasCustomImages ? (
           <div
-            className="w-24 min-h-[156px] relative overflow-hidden shrink-0"
+            className="w-full relative overflow-hidden flex items-center justify-center p-1"
             style={{
+              backgroundColor: accentSoftColor,
               borderRadius: theme.borderRadius === 0 ? 0 : Math.min(theme.borderRadius, 15),
             }}
           >
+            <div
+              className="absolute start-0 top-0 bottom-0 z-10"
+              style={{ width: theme.accentRailWidth, backgroundColor: accentColor }}
+            />
             <img
               src={article.images![0]}
               alt={article.title}
-              className="absolute inset-0 w-full h-full object-cover"
+              className="w-full h-auto max-h-[340px] object-contain block"
+              style={{
+                borderRadius: theme.borderRadius === 0 ? 0 : Math.min(theme.borderRadius, 12),
+              }}
             />
-            <div
-              className="absolute start-0 top-0 bottom-0"
-              style={{ width: theme.accentRailWidth, backgroundColor: accentColor }}
-            />
-            <div className="absolute bottom-2 start-2 bg-black/65 px-1.5 py-0.5 rounded-md">
-              <span className="text-white text-[9.5px] font-extrabold">
+            <div className="absolute bottom-2.5 end-2.5 bg-black/70 px-2 py-0.5 rounded-md z-10">
+              <span className="text-white text-[10px] font-extrabold">
                 {article.images!.length > 1
                   ? `${article.images!.length} ${t("imageTagMultiple")}`
                   : t("imageTagSingle")}
@@ -179,7 +187,11 @@ export function ArticleCard({
           </div>
         )}
 
-        <div className="flex-1 ps-3.5 flex flex-col justify-between min-w-0 pe-7">
+        <div
+          className={`flex-1 flex flex-col justify-between min-w-0 pe-8 ${
+            hasCustomImages ? "ps-0.5" : "ps-3.5"
+          }`}
+        >
           <div>
             <div className="flex items-center justify-between mb-1">
               <span

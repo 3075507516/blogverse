@@ -90,6 +90,7 @@ export default {
           source: "local",
           articles: null,
           config: null,
+          updatedAt: 0,
         });
       }
       if (method === "POST") {
@@ -100,10 +101,12 @@ export default {
             401,
           );
         }
+        const ts = Date.now();
         return jsonResponse({
           ok: true,
           syncedTo: "local",
-          timestamp: Date.now(),
+          timestamp: ts,
+          updatedAt: ts,
         });
       }
     }

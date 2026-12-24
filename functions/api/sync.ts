@@ -78,6 +78,7 @@ export async function onRequestGet(context: { env: CFEnv }): Promise<Response> {
         source: "d1",
         articles: articles.length > 0 ? articles : null,
         config: Object.keys(config).length > 0 ? config : null,
+        updatedAt: typeof config.updatedAt === "number" ? config.updatedAt : 0,
       });
     } catch {
       // fall through to KV
@@ -90,11 +91,13 @@ export async function onRequestGet(context: { env: CFEnv }): Promise<Response> {
         env.KV.get("blog:articles"),
         env.KV.get("blog:config"),
       ]);
+      const parsedConfig = rawConfig ? (JSON.parse(rawConfig) as Record<string, unknown>) : null;
       return Response.json({
         ok: true,
         source: "kv",
         articles: rawArticles ? JSON.parse(rawArticles) : null,
-        config: rawConfig ? JSON.parse(rawConfig) : null,
+        config: parsedConfig,
+        updatedAt: typeof parsedConfig?.updatedAt === "number" ? parsedConfig.updatedAt : 0,
       });
     } catch {
       // fall through
@@ -123,11 +126,19 @@ export async function onRequestPost(context: {
   const payload = (await request.json()) as {
     articles?: unknown[];
     config?: Record<string, unknown>;
+    updatedAt?: number;
   };
+  const nowTs =
+    typeof payload.updatedAt === "number" && Number.isFinite(payload.updatedAt)
+      ? payload.updatedAt
+      : Date.now();
+  const nextConfig =
+    payload.config && typeof payload.config === "object"
+      ? { ...payload.config, updatedAt: nowTs }
+      : { updatedAt: nowTs };
 
   if (env.DB) {
     await ensureTables(env.DB);
-    const nowTs = Date.now();
     if (Array.isArray(payload.articles)) {
       await env.DB.prepare("DELETE FROM articles").run();
       for (const raw of payload.articles) {
@@ -148,26 +159,22 @@ export async function onRequestPost(context: {
         }
       }
     }
-    if (payload.config && typeof payload.config === "object") {
-      for (const [k, v] of Object.entries(payload.config)) {
-        await env.DB.prepare(
-          "INSERT OR REPLACE INTO site_config (key, value_json, updated_at) VALUES (?, ?, ?)",
-        )
-          .bind(k, JSON.stringify(v ?? null), nowTs)
-          .run();
-      }
+    for (const [k, v] of Object.entries(nextConfig)) {
+      await env.DB.prepare(
+        "INSERT OR REPLACE INTO site_config (key, value_json, updated_at) VALUES (?, ?, ?)",
+      )
+        .bind(k, JSON.stringify(v ?? null), nowTs)
+        .run();
     }
-    return Response.json({ ok: true, syncedTo: "d1", timestamp: nowTs });
+    return Response.json({ ok: true, syncedTo: "d1", timestamp: nowTs, updatedAt: nowTs });
   }
 
   if (env.KV) {
     if (Array.isArray(payload.articles)) {
       await env.KV.put("blog:articles", JSON.stringify(payload.articles));
     }
-    if (payload.config && typeof payload.config === "object") {
-      await env.KV.put("blog:config", JSON.stringify(payload.config));
-    }
-    return Response.json({ ok: true, syncedTo: "kv", timestamp: Date.now() });
+    await env.KV.put("blog:config", JSON.stringify(nextConfig));
+    return Response.json({ ok: true, syncedTo: "kv", timestamp: nowTs, updatedAt: nowTs });
   }
 
   return Response.json({

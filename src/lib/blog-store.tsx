@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -92,6 +93,20 @@ export interface ExternalDatabaseBindInput {
   database?: string;
 }
 
+export interface SyncedSiteConfig {
+  siteName?: string;
+  adminName?: string;
+  userAvatar?: string;
+  customBackground?: string | null;
+  themeId?: string;
+  language?: SupportedLanguage;
+  timezone?: string;
+  savedIds?: string[];
+  likedIds?: string[];
+  readIds?: string[];
+  updatedAt?: number;
+}
+
 const STORAGE_KEYS = {
   ARTICLES: "blogverse/articles_v2",
   SAVED_IDS: "blogverse/saved_ids_v2",
@@ -101,13 +116,30 @@ const STORAGE_KEYS = {
   ADMIN_LOGGED_IN: "blogverse/admin_logged_in_v2",
   ADMIN_PASSWORD: "blogverse/admin_password_v2",
   SITE_NAME: "blogverse/site_name_v2",
+  ADMIN_NAME: "blogverse/admin_name_v2",
   USER_AVATAR: "blogverse/user_avatar_v2",
   CUSTOM_BACKGROUND: "blogverse/custom_background_v2",
   THEME_ID: "blogverse/theme_id_v2",
   TIMEZONE: "blogverse/timezone_v2",
   LANGUAGE: "blogverse/language_v2",
   LAYOUT_MODE: "blogverse/layout_mode_v2",
+  UPDATED_AT: "blogverse/updated_at_v2",
 };
+
+const SYNC_CHANNEL_NAME = "blogverse-realtime-sync";
+const SYNC_POLL_INTERVAL_MS = 8000;
+const SYNC_PUSH_DEBOUNCE_MS = 350;
+const REMOTE_SYNC_SOURCES = new Set([
+  "d1",
+  "supabase",
+  "neon",
+  "turso",
+  "tidb",
+  "planetscale",
+  "file",
+  "kv",
+]);
+const DEFAULT_AUTHOR_NAMES = new Set(["沐言", "Muyan", "मुयान", "مويان", "무얀"]);
 
 function safeGetItem(key: string): string | null {
   try {
@@ -130,6 +162,16 @@ function safeRemoveItem(key: string): void {
     window.localStorage.removeItem(key);
   } catch {
     // Ignore
+  }
+}
+
+function parseJsonArray<T = string>(raw: string | null): T[] | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -156,12 +198,15 @@ interface BlogStoreValue {
   clearDraft: () => void;
 
   isAdmin: boolean;
-  adminLogin: (password: string) => boolean;
+  adminLogin: (password: string) => Promise<boolean>;
   adminLogout: () => void;
-  changeAdminPassword: (newPassword: string) => void;
+  changeAdminPassword: (newPassword: string) => Promise<{ ok: boolean; message: string }>;
 
   siteName: string;
   setSiteName: (name: string) => void;
+  adminName: string;
+  displayAuthorName: string;
+  setAdminName: (name: string, updateExistingArticles?: boolean) => void;
   userAvatar: string;
   setUserAvatar: (avatar: string) => void;
   customBackground: string | null;
@@ -186,6 +231,7 @@ interface BlogStoreValue {
 
   syncStatus: "idle" | "syncing" | "success" | "error";
   syncMessage: string | null;
+  lastSyncedAt: number | null;
   syncWithCloud: () => Promise<boolean>;
 
   infraStatus: InfraProbeStatus;
@@ -210,6 +256,22 @@ function getInitialLayoutMode(): LayoutMode {
   return window.innerWidth >= 900 ? "desktop" : "mobile";
 }
 
+interface SnapshotState {
+  articles: Article[];
+  savedIds: string[];
+  likedIds: string[];
+  readIds: string[];
+  siteName: string;
+  adminName: string;
+  userAvatar: string;
+  customBackground: string | null;
+  themeId: string;
+  language: SupportedLanguage;
+  timezone: string;
+  isAdmin: boolean;
+  adminPassword: string;
+}
+
 export function BlogProvider({ children }: { children: ReactNode }) {
   const [articles, setArticles] = useState<Article[]>(initialArticles);
   const [savedIds, setSavedIds] = useState<string[]>(["good-interface"]);
@@ -224,6 +286,7 @@ export function BlogProvider({ children }: { children: ReactNode }) {
   const [adminPassword, setAdminPassword] = useState(DEFAULT_ADMIN_PASSWORD);
 
   const [siteName, setSiteNameState] = useState("文字星球");
+  const [adminName, setAdminNameState] = useState("");
   const [userAvatar, setUserAvatarState] = useState("");
   const [customBackground, setCustomBackgroundState] = useState<string | null>(null);
   const [themeId, setThemeIdState] = useState<string>("xuan-paper");
@@ -233,6 +296,7 @@ export function BlogProvider({ children }: { children: ReactNode }) {
 
   const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "success" | "error">("idle");
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
 
   const [infraStatus, setInfraStatus] = useState<InfraProbeStatus>({
     loading: true,
@@ -253,6 +317,66 @@ export function BlogProvider({ children }: { children: ReactNode }) {
 
   const [now, setNow] = useState<Date>(() => new Date());
 
+  const senderIdRef = useRef<string>(
+    `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+  );
+  const channelRef = useRef<BroadcastChannel | null>(null);
+  const lastAppliedUpdatedAtRef = useRef<number>(0);
+  const pushTimerRef = useRef<number | null>(null);
+  const isPushingRef = useRef<boolean>(false);
+  const hasPendingPushRef = useRef<boolean>(false);
+  const hasBackendSyncRef = useRef<boolean>(false);
+
+  const stateRef = useRef<SnapshotState>({
+    articles,
+    savedIds,
+    likedIds,
+    readIds,
+    siteName,
+    adminName,
+    userAvatar,
+    customBackground,
+    themeId,
+    language,
+    timezone,
+    isAdmin,
+    adminPassword,
+  });
+
+  useEffect(() => {
+    stateRef.current = {
+      articles,
+      savedIds,
+      likedIds,
+      readIds,
+      siteName,
+      adminName,
+      userAvatar,
+      customBackground,
+      themeId,
+      language,
+      timezone,
+      isAdmin,
+      adminPassword,
+    };
+  }, [
+    articles,
+    savedIds,
+    likedIds,
+    readIds,
+    siteName,
+    adminName,
+    userAvatar,
+    customBackground,
+    themeId,
+    language,
+    timezone,
+    isAdmin,
+    adminPassword,
+  ]);
+
+  const tRef = useRef<(key: string) => string>((key) => key);
+
   useEffect(() => {
     const timer = setInterval(() => {
       setNow(new Date());
@@ -260,10 +384,352 @@ export function BlogProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(timer);
   }, []);
 
+  const currentTheme = useMemo(() => {
+    return THEME_STYLES.find((item) => item.id === themeId) || THEME_STYLES[0];
+  }, [themeId]);
+
+  const isRtl = useMemo(() => {
+    return Boolean(LANGUAGE_OPTIONS.find((l) => l.code === language)?.rtl);
+  }, [language]);
+
+  const t = useMemo(() => {
+    const dict = TRANSLATIONS[language] || TRANSLATIONS["zh-CN"];
+    return (key: string): string =>
+      dict[key] || TRANSLATIONS["en-US"][key] || TRANSLATIONS["zh-CN"][key] || key;
+  }, [language]);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
+
+  // Keep document title, lang, and dir synchronized across the browser tab
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.title = siteName || "BlogVerse";
+      document.documentElement.lang = language;
+      document.documentElement.dir = isRtl ? "rtl" : "ltr";
+    }
+  }, [isRtl, language, siteName]);
+
+  const displayAuthorName = useMemo(() => {
+    const trimmed = adminName.trim();
+    return trimmed || t("authorPenName");
+  }, [adminName, t]);
+
+  const buildConfigFromSnapshot = useCallback(
+    (snap: SnapshotState, updatedAt: number): SyncedSiteConfig => ({
+      siteName: snap.siteName,
+      adminName: snap.adminName,
+      userAvatar: snap.userAvatar,
+      customBackground: snap.customBackground,
+      themeId: snap.themeId,
+      language: snap.language,
+      timezone: snap.timezone,
+      savedIds: snap.savedIds,
+      likedIds: snap.likedIds,
+      readIds: snap.readIds,
+      updatedAt,
+    }),
+    [],
+  );
+
+  const applyRemoteState = useCallback(
+    (
+      remoteArticles: Article[] | null | undefined,
+      remoteConfig: SyncedSiteConfig | null | undefined,
+      remoteUpdatedAt: number,
+      force = false,
+    ): boolean => {
+      const incomingTs =
+        typeof remoteUpdatedAt === "number" && remoteUpdatedAt > 0
+          ? remoteUpdatedAt
+          : typeof remoteConfig?.updatedAt === "number" && remoteConfig.updatedAt > 0
+            ? remoteConfig.updatedAt
+            : 0;
+
+      if (!force && incomingTs > 0 && incomingTs <= lastAppliedUpdatedAtRef.current) {
+        return false;
+      }
+
+      let changed = false;
+
+      if (Array.isArray(remoteArticles)) {
+        setArticles(remoteArticles);
+        safeSetItem(STORAGE_KEYS.ARTICLES, JSON.stringify(remoteArticles));
+        stateRef.current.articles = remoteArticles;
+        changed = true;
+      }
+
+      if (remoteConfig && typeof remoteConfig === "object") {
+        if (typeof remoteConfig.siteName === "string" && remoteConfig.siteName.trim()) {
+          setSiteNameState(remoteConfig.siteName);
+          safeSetItem(STORAGE_KEYS.SITE_NAME, remoteConfig.siteName);
+          stateRef.current.siteName = remoteConfig.siteName;
+          changed = true;
+        }
+        if (typeof remoteConfig.adminName === "string") {
+          setAdminNameState(remoteConfig.adminName);
+          if (remoteConfig.adminName) {
+            safeSetItem(STORAGE_KEYS.ADMIN_NAME, remoteConfig.adminName);
+          } else {
+            safeRemoveItem(STORAGE_KEYS.ADMIN_NAME);
+          }
+          stateRef.current.adminName = remoteConfig.adminName;
+          changed = true;
+        }
+        if (typeof remoteConfig.userAvatar === "string") {
+          setUserAvatarState(remoteConfig.userAvatar);
+          if (remoteConfig.userAvatar) {
+            safeSetItem(STORAGE_KEYS.USER_AVATAR, remoteConfig.userAvatar);
+          } else {
+            safeRemoveItem(STORAGE_KEYS.USER_AVATAR);
+          }
+          stateRef.current.userAvatar = remoteConfig.userAvatar;
+          changed = true;
+        }
+        if (remoteConfig.customBackground !== undefined) {
+          const nextBg = remoteConfig.customBackground || null;
+          setCustomBackgroundState(nextBg);
+          if (nextBg) {
+            safeSetItem(STORAGE_KEYS.CUSTOM_BACKGROUND, nextBg);
+          } else {
+            safeRemoveItem(STORAGE_KEYS.CUSTOM_BACKGROUND);
+          }
+          stateRef.current.customBackground = nextBg;
+          changed = true;
+        }
+        if (
+          typeof remoteConfig.themeId === "string" &&
+          THEME_STYLES.some((item) => item.id === remoteConfig.themeId)
+        ) {
+          setThemeIdState(remoteConfig.themeId);
+          safeSetItem(STORAGE_KEYS.THEME_ID, remoteConfig.themeId);
+          stateRef.current.themeId = remoteConfig.themeId;
+          changed = true;
+        }
+        if (
+          typeof remoteConfig.language === "string" &&
+          SUPPORTED_LANGUAGE_CODES.includes(remoteConfig.language as SupportedLanguage)
+        ) {
+          const nextLang = remoteConfig.language as SupportedLanguage;
+          setLanguageState(nextLang);
+          safeSetItem(STORAGE_KEYS.LANGUAGE, nextLang);
+          stateRef.current.language = nextLang;
+          changed = true;
+        }
+        if (typeof remoteConfig.timezone === "string" && remoteConfig.timezone.trim()) {
+          setTimezoneState(remoteConfig.timezone);
+          safeSetItem(STORAGE_KEYS.TIMEZONE, remoteConfig.timezone);
+          stateRef.current.timezone = remoteConfig.timezone;
+          changed = true;
+        }
+        if (Array.isArray(remoteConfig.savedIds)) {
+          setSavedIds(remoteConfig.savedIds);
+          safeSetItem(STORAGE_KEYS.SAVED_IDS, JSON.stringify(remoteConfig.savedIds));
+          stateRef.current.savedIds = remoteConfig.savedIds;
+          changed = true;
+        }
+        if (Array.isArray(remoteConfig.likedIds)) {
+          setLikedIds(remoteConfig.likedIds);
+          safeSetItem(STORAGE_KEYS.LIKED_IDS, JSON.stringify(remoteConfig.likedIds));
+          stateRef.current.likedIds = remoteConfig.likedIds;
+          changed = true;
+        }
+        if (Array.isArray(remoteConfig.readIds)) {
+          setReadIds(remoteConfig.readIds);
+          safeSetItem(STORAGE_KEYS.READ_IDS, JSON.stringify(remoteConfig.readIds));
+          stateRef.current.readIds = remoteConfig.readIds;
+          changed = true;
+        }
+      }
+
+      if (incomingTs > lastAppliedUpdatedAtRef.current) {
+        lastAppliedUpdatedAtRef.current = incomingTs;
+        safeSetItem(STORAGE_KEYS.UPDATED_AT, String(incomingTs));
+      }
+      if (changed) {
+        setLastSyncedAt(Date.now());
+      }
+      return changed;
+    },
+    [],
+  );
+
+  const broadcastState = useCallback(
+    (updatedAt: number) => {
+      const snap = stateRef.current;
+      try {
+        channelRef.current?.postMessage({
+          type: "state-update",
+          senderId: senderIdRef.current,
+          articles: snap.articles,
+          config: buildConfigFromSnapshot(snap, updatedAt),
+          updatedAt,
+        });
+      } catch {
+        // Ignore BroadcastChannel errors
+      }
+    },
+    [buildConfigFromSnapshot],
+  );
+
+  const pushSnapshotToCloud = useCallback(
+    async (silent = false): Promise<boolean> => {
+      const snap = stateRef.current;
+      if (!snap.isAdmin) return false;
+
+      if (!silent) {
+        setSyncStatus("syncing");
+        setSyncMessage(tRef.current("syncingMsg"));
+      }
+      isPushingRef.current = true;
+      const pushTs = Math.max(Date.now(), lastAppliedUpdatedAtRef.current + 1);
+      lastAppliedUpdatedAtRef.current = pushTs;
+      safeSetItem(STORAGE_KEYS.UPDATED_AT, String(pushTs));
+
+      try {
+        const postRes = await fetch("/api/sync", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-admin-password": snap.adminPassword,
+          },
+          body: JSON.stringify({
+            articles: snap.articles,
+            updatedAt: pushTs,
+            config: buildConfigFromSnapshot(snap, pushTs),
+          }),
+        });
+
+        const ctype = postRes.headers.get("content-type") || "";
+        if (!ctype.includes("application/json")) {
+          hasBackendSyncRef.current = false;
+          setSyncStatus("idle");
+          setSyncMessage(tRef.current("syncLightLocal"));
+          return false;
+        }
+
+        if (postRes.status === 401) {
+          setSyncStatus("error");
+          setSyncMessage(tRef.current("syncAuthErrorMsg"));
+          return false;
+        }
+
+        if (!postRes.ok) {
+          setSyncStatus("error");
+          setSyncMessage(tRef.current("syncFailedMsg"));
+          return false;
+        }
+
+        const postJson = await postRes.json();
+        if (postJson.ok) {
+          hasBackendSyncRef.current = true;
+          const serverTs = Number(postJson.updatedAt || postJson.timestamp || pushTs);
+          if (serverTs > lastAppliedUpdatedAtRef.current) {
+            lastAppliedUpdatedAtRef.current = serverTs;
+            safeSetItem(STORAGE_KEYS.UPDATED_AT, String(serverTs));
+          }
+          setLastSyncedAt(Date.now());
+          setSyncStatus("success");
+          setSyncMessage(`${tRef.current("syncSuccessMsg")} (${postJson.syncedTo || "cloud"})`);
+          return true;
+        }
+
+        setSyncStatus("error");
+        setSyncMessage(postJson.error || tRef.current("syncFailedMsg"));
+        return false;
+      } catch (err: unknown) {
+        if (!silent) {
+          setSyncStatus("error");
+          setSyncMessage(err instanceof Error ? err.message : tRef.current("syncFailedMsg"));
+        }
+        return false;
+      } finally {
+        isPushingRef.current = false;
+      }
+    },
+    [buildConfigFromSnapshot],
+  );
+
+  const scheduleRealtimeSync = useCallback(
+    (allowGuestBroadcast = true) => {
+      const nextTs = Math.max(Date.now(), lastAppliedUpdatedAtRef.current + 1);
+      lastAppliedUpdatedAtRef.current = nextTs;
+      safeSetItem(STORAGE_KEYS.UPDATED_AT, String(nextTs));
+
+      if (allowGuestBroadcast) {
+        broadcastState(nextTs);
+      }
+
+      if (!stateRef.current.isAdmin) {
+        return;
+      }
+
+      hasPendingPushRef.current = true;
+      if (pushTimerRef.current !== null) {
+        window.clearTimeout(pushTimerRef.current);
+      }
+      pushTimerRef.current = window.setTimeout(() => {
+        pushTimerRef.current = null;
+        hasPendingPushRef.current = false;
+        void pushSnapshotToCloud(true);
+      }, SYNC_PUSH_DEBOUNCE_MS);
+    },
+    [broadcastState, pushSnapshotToCloud],
+  );
+
+  const pullFromCloud = useCallback(
+    async (silent = true): Promise<{ ok: boolean; hasRemote: boolean }> => {
+      if (isPushingRef.current || hasPendingPushRef.current) {
+        return { ok: true, hasRemote: hasBackendSyncRef.current };
+      }
+      try {
+        const res = await fetch("/api/sync", { cache: "no-store" });
+        const ctype = res.headers.get("content-type") || "";
+        if (!res.ok || !ctype.includes("application/json")) {
+          if (!silent) {
+            setSyncStatus("idle");
+            setSyncMessage(tRef.current("syncLightLocal"));
+          }
+          return { ok: false, hasRemote: false };
+        }
+        const json = await res.json();
+        if (!json || !json.ok) {
+          return { ok: false, hasRemote: false };
+        }
+
+        const isRemote = REMOTE_SYNC_SOURCES.has(String(json.source));
+        hasBackendSyncRef.current = isRemote;
+
+        if (isRemote) {
+          const remoteTs = Number(json.updatedAt || json.config?.updatedAt || 0);
+          const applied = applyRemoteState(json.articles, json.config, remoteTs, false);
+          if (applied || lastAppliedUpdatedAtRef.current === 0) {
+            setLastSyncedAt(Date.now());
+          }
+          setSyncStatus("success");
+          if (!silent) {
+            setSyncMessage(tRef.current("syncDoneMsg"));
+          }
+          return { ok: true, hasRemote: true };
+        }
+
+        return { ok: true, hasRemote: false };
+      } catch {
+        if (!silent) {
+          setSyncStatus("error");
+          setSyncMessage(tRef.current("syncFailedMsg"));
+        }
+        return { ok: false, hasRemote: false };
+      }
+    },
+    [applyRemoteState],
+  );
+
   const refreshInfraStatus = useCallback(async () => {
     setInfraStatus((prev) => ({ ...prev, loading: true }));
     try {
-      const res = await fetch("/api/status");
+      const res = await fetch("/api/status", { cache: "no-store" });
       const contentType = res.headers.get("content-type") || "";
       if (res.ok && contentType.includes("application/json")) {
         const json = await res.json();
@@ -313,52 +779,45 @@ export function BlogProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  // Hydrate from localStorage, wire BroadcastChannel + storage events, and start real-time sync
   useEffect(() => {
     try {
-      const savedArticles = safeGetItem(STORAGE_KEYS.ARTICLES);
-      const savedSIds = safeGetItem(STORAGE_KEYS.SAVED_IDS);
-      const savedLIds = safeGetItem(STORAGE_KEYS.LIKED_IDS);
-      const savedRIds = safeGetItem(STORAGE_KEYS.READ_IDS);
+      const parsedArticles = parseJsonArray<Article>(safeGetItem(STORAGE_KEYS.ARTICLES));
+      const parsedSaved = parseJsonArray<string>(safeGetItem(STORAGE_KEYS.SAVED_IDS));
+      const parsedLiked = parseJsonArray<string>(safeGetItem(STORAGE_KEYS.LIKED_IDS));
+      const parsedRead = parseJsonArray<string>(safeGetItem(STORAGE_KEYS.READ_IDS));
       const storedDraft = safeGetItem(STORAGE_KEYS.DRAFT);
       const storedAdminLogged = safeGetItem(STORAGE_KEYS.ADMIN_LOGGED_IN);
       const storedAdminPwd = safeGetItem(STORAGE_KEYS.ADMIN_PASSWORD);
       const storedSiteName = safeGetItem(STORAGE_KEYS.SITE_NAME);
+      const storedAdminName = safeGetItem(STORAGE_KEYS.ADMIN_NAME);
       const storedAvatar = safeGetItem(STORAGE_KEYS.USER_AVATAR);
       const storedBg = safeGetItem(STORAGE_KEYS.CUSTOM_BACKGROUND);
       const storedThemeId = safeGetItem(STORAGE_KEYS.THEME_ID);
       const storedTz = safeGetItem(STORAGE_KEYS.TIMEZONE);
       const storedLang = safeGetItem(STORAGE_KEYS.LANGUAGE);
+      const storedUpdatedAt = Number(safeGetItem(STORAGE_KEYS.UPDATED_AT) || 0);
 
-      if (savedArticles) {
-        try {
-          const parsed = JSON.parse(savedArticles);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setArticles(parsed);
-          }
-        } catch {
-          // ignore
-        }
+      if (storedUpdatedAt > 0) {
+        lastAppliedUpdatedAtRef.current = storedUpdatedAt;
       }
-      if (savedSIds) {
-        try {
-          setSavedIds(JSON.parse(savedSIds));
-        } catch {
-          // ignore
-        }
+
+      // Allow empty array [] so deleting all articles persists accurately
+      if (parsedArticles !== null) {
+        setArticles(parsedArticles);
+        stateRef.current.articles = parsedArticles;
       }
-      if (savedLIds) {
-        try {
-          setLikedIds(JSON.parse(savedLIds));
-        } catch {
-          // ignore
-        }
+      if (parsedSaved !== null) {
+        setSavedIds(parsedSaved);
+        stateRef.current.savedIds = parsedSaved;
       }
-      if (savedRIds) {
-        try {
-          setReadIds(JSON.parse(savedRIds));
-        } catch {
-          // ignore
-        }
+      if (parsedLiked !== null) {
+        setLikedIds(parsedLiked);
+        stateRef.current.likedIds = parsedLiked;
+      }
+      if (parsedRead !== null) {
+        setReadIds(parsedRead);
+        stateRef.current.readIds = parsedRead;
       }
       if (storedDraft) {
         try {
@@ -377,54 +836,163 @@ export function BlogProvider({ children }: { children: ReactNode }) {
       }
       if (storedAdminLogged === "true") {
         setIsAdmin(true);
+        stateRef.current.isAdmin = true;
       }
       if (storedAdminPwd) {
         setAdminPassword(storedAdminPwd);
+        stateRef.current.adminPassword = storedAdminPwd;
       }
       if (storedSiteName) {
         setSiteNameState(storedSiteName);
+        stateRef.current.siteName = storedSiteName;
+      }
+      if (storedAdminName !== null) {
+        setAdminNameState(storedAdminName);
+        stateRef.current.adminName = storedAdminName;
       }
       if (storedAvatar) {
         setUserAvatarState(storedAvatar);
+        stateRef.current.userAvatar = storedAvatar;
       }
       if (storedBg) {
         setCustomBackgroundState(storedBg);
+        stateRef.current.customBackground = storedBg;
       }
-      if (storedThemeId) {
+      if (storedThemeId && THEME_STYLES.some((item) => item.id === storedThemeId)) {
         setThemeIdState(storedThemeId);
+        stateRef.current.themeId = storedThemeId;
       }
       if (storedTz) {
         setTimezoneState(storedTz);
+        stateRef.current.timezone = storedTz;
       }
       if (storedLang && SUPPORTED_LANGUAGE_CODES.includes(storedLang as SupportedLanguage)) {
         setLanguageState(storedLang as SupportedLanguage);
+        stateRef.current.language = storedLang as SupportedLanguage;
       }
     } finally {
       setIsDraftLoaded(true);
     }
 
     void refreshInfraStatus();
+    void pullFromCloud(true);
 
-    // Probe initial sync state from backend quietly
-    void fetch("/api/sync")
-      .then((r) =>
-        r.ok && (r.headers.get("content-type") || "").includes("application/json")
-          ? r.json()
-          : null,
-      )
-      .then((json) => {
-        if (
-          json &&
-          json.ok &&
-          ["d1", "supabase", "neon", "turso", "tidb", "planetscale", "file", "kv"].includes(
-            String(json.source),
-          )
-        ) {
-          setSyncStatus("success");
+    // Cross-tab instant real-time sync via BroadcastChannel
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        channel = new BroadcastChannel(SYNC_CHANNEL_NAME);
+        channelRef.current = channel;
+        channel.onmessage = (event) => {
+          const msg = event.data;
+          if (!msg || msg.type !== "state-update" || msg.senderId === senderIdRef.current) {
+            return;
+          }
+          applyRemoteState(msg.articles, msg.config, Number(msg.updatedAt || 0), false);
+        };
+      } catch {
+        channel = null;
+      }
+    }
+
+    // Fallback cross-tab sync via localStorage 'storage' event
+    const handleStorage = (event: StorageEvent) => {
+      if (!event.key) return;
+      if (event.key === STORAGE_KEYS.ARTICLES) {
+        const next = parseJsonArray<Article>(event.newValue);
+        if (next !== null) {
+          setArticles(next);
+          stateRef.current.articles = next;
         }
-      })
-      .catch(() => {});
-  }, [refreshInfraStatus]);
+      } else if (event.key === STORAGE_KEYS.SITE_NAME && event.newValue) {
+        setSiteNameState(event.newValue);
+        stateRef.current.siteName = event.newValue;
+      } else if (event.key === STORAGE_KEYS.ADMIN_NAME) {
+        const val = event.newValue || "";
+        setAdminNameState(val);
+        stateRef.current.adminName = val;
+      } else if (event.key === STORAGE_KEYS.USER_AVATAR) {
+        const val = event.newValue || "";
+        setUserAvatarState(val);
+        stateRef.current.userAvatar = val;
+      } else if (event.key === STORAGE_KEYS.CUSTOM_BACKGROUND) {
+        const val = event.newValue || null;
+        setCustomBackgroundState(val);
+        stateRef.current.customBackground = val;
+      } else if (
+        event.key === STORAGE_KEYS.THEME_ID &&
+        event.newValue &&
+        THEME_STYLES.some((item) => item.id === event.newValue)
+      ) {
+        setThemeIdState(event.newValue);
+        stateRef.current.themeId = event.newValue;
+      } else if (
+        event.key === STORAGE_KEYS.LANGUAGE &&
+        event.newValue &&
+        SUPPORTED_LANGUAGE_CODES.includes(event.newValue as SupportedLanguage)
+      ) {
+        const nextLang = event.newValue as SupportedLanguage;
+        setLanguageState(nextLang);
+        stateRef.current.language = nextLang;
+      } else if (event.key === STORAGE_KEYS.TIMEZONE && event.newValue) {
+        setTimezoneState(event.newValue);
+        stateRef.current.timezone = event.newValue;
+      } else if (event.key === STORAGE_KEYS.SAVED_IDS) {
+        const next = parseJsonArray<string>(event.newValue);
+        if (next !== null) {
+          setSavedIds(next);
+          stateRef.current.savedIds = next;
+        }
+      } else if (event.key === STORAGE_KEYS.LIKED_IDS) {
+        const next = parseJsonArray<string>(event.newValue);
+        if (next !== null) {
+          setLikedIds(next);
+          stateRef.current.likedIds = next;
+        }
+      } else if (event.key === STORAGE_KEYS.READ_IDS) {
+        const next = parseJsonArray<string>(event.newValue);
+        if (next !== null) {
+          setReadIds(next);
+          stateRef.current.readIds = next;
+        }
+      } else if (event.key === STORAGE_KEYS.UPDATED_AT && event.newValue) {
+        const ts = Number(event.newValue);
+        if (ts > lastAppliedUpdatedAtRef.current) {
+          lastAppliedUpdatedAtRef.current = ts;
+        }
+      }
+    };
+
+    const handleFocusOrVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void pullFromCloud(true);
+      }
+    };
+
+    const pollInterval = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void pullFromCloud(true);
+      }
+    }, SYNC_POLL_INTERVAL_MS);
+
+    window.addEventListener("storage", handleStorage);
+    window.addEventListener("focus", handleFocusOrVisibility);
+    document.addEventListener("visibilitychange", handleFocusOrVisibility);
+
+    return () => {
+      if (pushTimerRef.current !== null) {
+        window.clearTimeout(pushTimerRef.current);
+      }
+      window.clearInterval(pollInterval);
+      window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("focus", handleFocusOrVisibility);
+      document.removeEventListener("visibilitychange", handleFocusOrVisibility);
+      if (channel) {
+        channel.close();
+        channelRef.current = null;
+      }
+    };
+  }, [applyRemoteState, pullFromCloud, refreshInfraStatus]);
 
   const { currentTimeString, currentDateString } = useMemo(() => {
     try {
@@ -453,22 +1021,11 @@ export function BlogProvider({ children }: { children: ReactNode }) {
     }
   }, [language, now, timezone]);
 
-  const currentTheme = useMemo(() => {
-    return THEME_STYLES.find((item) => item.id === themeId) || THEME_STYLES[0];
-  }, [themeId]);
-
-  const isRtl = useMemo(() => {
-    return Boolean(LANGUAGE_OPTIONS.find((l) => l.code === language)?.rtl);
-  }, [language]);
-
-  const t = useMemo(() => {
-    const dict = TRANSLATIONS[language] || TRANSLATIONS["zh-CN"];
-    return (key: string): string => dict[key] || TRANSLATIONS["en-US"][key] || TRANSLATIONS["zh-CN"][key] || key;
-  }, [language]);
-
   const setLanguage = (lang: SupportedLanguage) => {
     setLanguageState(lang);
+    stateRef.current.language = lang;
     safeSetItem(STORAGE_KEYS.LANGUAGE, lang);
+    scheduleRealtimeSync();
   };
 
   const setLayoutMode = (mode: LayoutMode) => {
@@ -484,7 +1041,7 @@ export function BlogProvider({ children }: { children: ReactNode }) {
     newArt: Omit<Article, "id" | "published" | "duration" | "readMinutes" | "likes" | "coverIndex">,
   ) => {
     const id = "article-" + Date.now();
-    const count = articles.length + 1;
+    const count = stateRef.current.articles.length + 1;
     const coverIndex = String(count).padStart(2, "0");
     const readMinutes = Math.max(
       1,
@@ -499,62 +1056,66 @@ export function BlogProvider({ children }: { children: ReactNode }) {
       likes: 0,
       published: t("justNow"),
     };
-    setArticles((prev) => {
-      const updated = [article, ...prev];
-      safeSetItem(STORAGE_KEYS.ARTICLES, JSON.stringify(updated));
-      return updated;
-    });
+    const updated = [article, ...stateRef.current.articles];
+    stateRef.current.articles = updated;
+    setArticles(updated);
+    safeSetItem(STORAGE_KEYS.ARTICLES, JSON.stringify(updated));
+    scheduleRealtimeSync();
     return id;
   };
 
   const updateArticle = (id: string, updates: Partial<Article>) => {
-    setArticles((prev) => {
-      const updated = prev.map((a) => (a.id === id ? { ...a, ...updates } : a));
-      safeSetItem(STORAGE_KEYS.ARTICLES, JSON.stringify(updated));
-      return updated;
-    });
+    const updated = stateRef.current.articles.map((a) => (a.id === id ? { ...a, ...updates } : a));
+    stateRef.current.articles = updated;
+    setArticles(updated);
+    safeSetItem(STORAGE_KEYS.ARTICLES, JSON.stringify(updated));
+    scheduleRealtimeSync();
   };
 
   const deleteArticle = (id: string) => {
-    setArticles((prev) => {
-      const updated = prev.filter((a) => a.id !== id);
-      safeSetItem(STORAGE_KEYS.ARTICLES, JSON.stringify(updated));
-      return updated;
-    });
-    setSavedIds((prev) => {
-      const updated = prev.filter((i) => i !== id);
-      safeSetItem(STORAGE_KEYS.SAVED_IDS, JSON.stringify(updated));
-      return updated;
-    });
+    const updated = stateRef.current.articles.filter((a) => a.id !== id);
+    stateRef.current.articles = updated;
+    setArticles(updated);
+    safeSetItem(STORAGE_KEYS.ARTICLES, JSON.stringify(updated));
+
+    const updatedSaved = stateRef.current.savedIds.filter((i) => i !== id);
+    stateRef.current.savedIds = updatedSaved;
+    setSavedIds(updatedSaved);
+    safeSetItem(STORAGE_KEYS.SAVED_IDS, JSON.stringify(updatedSaved));
+
+    scheduleRealtimeSync();
   };
 
   const toggleSaved = (id: string) => {
-    setSavedIds((current) => {
-      const next = current.includes(id)
-        ? current.filter((item) => item !== id)
-        : [...current, id];
-      safeSetItem(STORAGE_KEYS.SAVED_IDS, JSON.stringify(next));
-      return next;
-    });
+    const current = stateRef.current.savedIds;
+    const next = current.includes(id)
+      ? current.filter((item) => item !== id)
+      : [...current, id];
+    stateRef.current.savedIds = next;
+    setSavedIds(next);
+    safeSetItem(STORAGE_KEYS.SAVED_IDS, JSON.stringify(next));
+    scheduleRealtimeSync();
   };
 
   const toggleLiked = (id: string) => {
-    setLikedIds((current) => {
-      const next = current.includes(id)
-        ? current.filter((item) => item !== id)
-        : [...current, id];
-      safeSetItem(STORAGE_KEYS.LIKED_IDS, JSON.stringify(next));
-      return next;
-    });
+    const current = stateRef.current.likedIds;
+    const next = current.includes(id)
+      ? current.filter((item) => item !== id)
+      : [...current, id];
+    stateRef.current.likedIds = next;
+    setLikedIds(next);
+    safeSetItem(STORAGE_KEYS.LIKED_IDS, JSON.stringify(next));
+    scheduleRealtimeSync();
   };
 
   const markRead = (id: string) => {
-    setReadIds((current) => {
-      if (current.includes(id)) return current;
-      const next = [...current, id];
-      safeSetItem(STORAGE_KEYS.READ_IDS, JSON.stringify(next));
-      return next;
-    });
+    const current = stateRef.current.readIds;
+    if (current.includes(id)) return;
+    const next = [...current, id];
+    stateRef.current.readIds = next;
+    setReadIds(next);
+    safeSetItem(STORAGE_KEYS.READ_IDS, JSON.stringify(next));
+    scheduleRealtimeSync();
   };
 
   const saveDraft = (draftInput: Pick<BlogDraft, "title" | "body" | "topic" | "images">) => {
@@ -573,15 +1134,38 @@ export function BlogProvider({ children }: { children: ReactNode }) {
     safeRemoveItem(STORAGE_KEYS.DRAFT);
   };
 
-  const adminLogin = (password: string) => {
-    if (password === adminPassword) {
-      setIsAdmin(true);
-      safeSetItem(STORAGE_KEYS.ADMIN_LOGGED_IN, "true");
-      void fetch("/api/auth", {
+  const adminLogin = async (password: string): Promise<boolean> => {
+    const trimmed = password.trim();
+    if (!trimmed) return false;
+
+    try {
+      const res = await fetch("/api/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
-      }).catch(() => {});
+        body: JSON.stringify({ password: trimmed }),
+      });
+      const ctype = res.headers.get("content-type") || "";
+      if (ctype.includes("application/json")) {
+        if (res.ok) {
+          setIsAdmin(true);
+          setAdminPassword(trimmed);
+          stateRef.current.isAdmin = true;
+          stateRef.current.adminPassword = trimmed;
+          safeSetItem(STORAGE_KEYS.ADMIN_LOGGED_IN, "true");
+          safeSetItem(STORAGE_KEYS.ADMIN_PASSWORD, trimmed);
+          void pullFromCloud(true);
+          return true;
+        }
+        return false;
+      }
+    } catch {
+      // Static/offline host fallback below
+    }
+
+    if (trimmed === stateRef.current.adminPassword) {
+      setIsAdmin(true);
+      stateRef.current.isAdmin = true;
+      safeSetItem(STORAGE_KEYS.ADMIN_LOGGED_IN, "true");
       return true;
     }
     return false;
@@ -589,143 +1173,156 @@ export function BlogProvider({ children }: { children: ReactNode }) {
 
   const adminLogout = () => {
     setIsAdmin(false);
+    stateRef.current.isAdmin = false;
     safeRemoveItem(STORAGE_KEYS.ADMIN_LOGGED_IN);
+    if (pushTimerRef.current !== null) {
+      window.clearTimeout(pushTimerRef.current);
+      pushTimerRef.current = null;
+      hasPendingPushRef.current = false;
+    }
   };
 
-  const changeAdminPassword = (newPassword: string) => {
-    const oldPassword = adminPassword;
-    setAdminPassword(newPassword);
-    safeSetItem(STORAGE_KEYS.ADMIN_PASSWORD, newPassword);
-    void fetch("/api/auth/password", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-admin-password": oldPassword,
-      },
-      body: JSON.stringify({ newPassword }),
-    }).catch(() => {});
+  const changeAdminPassword = async (
+    newPassword: string,
+  ): Promise<{ ok: boolean; message: string }> => {
+    const trimmed = newPassword.trim();
+    if (!trimmed) {
+      return { ok: false, message: t("pwdEmptyMsg") };
+    }
+    const oldPassword = stateRef.current.adminPassword;
+    try {
+      const res = await fetch("/api/auth/password", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-admin-password": oldPassword,
+        },
+        body: JSON.stringify({ newPassword: trimmed }),
+      });
+      const ctype = res.headers.get("content-type") || "";
+      if (ctype.includes("application/json")) {
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return {
+            ok: false,
+            message: res.status === 401 ? t("syncAuthErrorMsg") : json.error || t("syncFailedMsg"),
+          };
+        }
+      }
+    } catch {
+      // Static/offline fallback still updates local password
+    }
+
+    setAdminPassword(trimmed);
+    stateRef.current.adminPassword = trimmed;
+    safeSetItem(STORAGE_KEYS.ADMIN_PASSWORD, trimmed);
+    return { ok: true, message: t("pwdUpdatedMsg") };
   };
 
   const setSiteName = (name: string) => {
-    setSiteNameState(name);
-    safeSetItem(STORAGE_KEYS.SITE_NAME, name);
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setSiteNameState(trimmed);
+    stateRef.current.siteName = trimmed;
+    safeSetItem(STORAGE_KEYS.SITE_NAME, trimmed);
+    scheduleRealtimeSync();
+  };
+
+  const setAdminName = (name: string, updateExistingArticles = false) => {
+    const trimmed = name.trim();
+    const prevEffectiveName = stateRef.current.adminName.trim() || t("authorPenName");
+    setAdminNameState(trimmed);
+    stateRef.current.adminName = trimmed;
+    if (trimmed) {
+      safeSetItem(STORAGE_KEYS.ADMIN_NAME, trimmed);
+    } else {
+      safeRemoveItem(STORAGE_KEYS.ADMIN_NAME);
+    }
+
+    if (updateExistingArticles && trimmed) {
+      const nextInitial = trimmed.slice(0, 1);
+      const updated = stateRef.current.articles.map((article) => {
+        if (
+          article.author.name === prevEffectiveName ||
+          DEFAULT_AUTHOR_NAMES.has(article.author.name)
+        ) {
+          return {
+            ...article,
+            author: {
+              ...article.author,
+              name: trimmed,
+              initials: nextInitial,
+            },
+          };
+        }
+        return article;
+      });
+      stateRef.current.articles = updated;
+      setArticles(updated);
+      safeSetItem(STORAGE_KEYS.ARTICLES, JSON.stringify(updated));
+    }
+
+    scheduleRealtimeSync();
   };
 
   const setUserAvatar = (avatar: string) => {
     setUserAvatarState(avatar);
-    safeSetItem(STORAGE_KEYS.USER_AVATAR, avatar);
+    stateRef.current.userAvatar = avatar;
+    if (avatar) {
+      safeSetItem(STORAGE_KEYS.USER_AVATAR, avatar);
+    } else {
+      safeRemoveItem(STORAGE_KEYS.USER_AVATAR);
+    }
+    scheduleRealtimeSync();
   };
 
   const setCustomBackground = (bg: string | null) => {
     setCustomBackgroundState(bg);
+    stateRef.current.customBackground = bg;
     if (bg) {
       safeSetItem(STORAGE_KEYS.CUSTOM_BACKGROUND, bg);
     } else {
       safeRemoveItem(STORAGE_KEYS.CUSTOM_BACKGROUND);
     }
+    scheduleRealtimeSync();
   };
 
   const setThemeId = (id: string) => {
     setThemeIdState(id);
+    stateRef.current.themeId = id;
     safeSetItem(STORAGE_KEYS.THEME_ID, id);
+    scheduleRealtimeSync();
   };
 
   const setTimezone = (zone: string) => {
     setTimezoneState(zone);
+    stateRef.current.timezone = zone;
     safeSetItem(STORAGE_KEYS.TIMEZONE, zone);
+    scheduleRealtimeSync();
   };
 
   const syncWithCloud = async (): Promise<boolean> => {
+    if (pushTimerRef.current !== null) {
+      window.clearTimeout(pushTimerRef.current);
+      pushTimerRef.current = null;
+      hasPendingPushRef.current = false;
+    }
+
     setSyncStatus("syncing");
     setSyncMessage(t("syncingMsg"));
-    try {
-      const getRes = await fetch("/api/sync");
-      const getType = getRes.headers.get("content-type") || "";
-      if (!getRes.ok || !getType.includes("application/json")) {
-        setSyncStatus("idle");
-        setSyncMessage(t("syncLightLocal"));
-        return false;
-      }
-      const getJson = await getRes.json();
-      if (getJson.ok) {
-        if (Array.isArray(getJson.articles) && getJson.articles.length > 0 && !isAdmin) {
-          setArticles(getJson.articles);
-          safeSetItem(STORAGE_KEYS.ARTICLES, JSON.stringify(getJson.articles));
-        }
-        if (getJson.config && !isAdmin) {
-          if (getJson.config.siteName) {
-            setSiteNameState(getJson.config.siteName);
-            safeSetItem(STORAGE_KEYS.SITE_NAME, getJson.config.siteName);
-          }
-          if (getJson.config.userAvatar) {
-            setUserAvatarState(getJson.config.userAvatar);
-            safeSetItem(STORAGE_KEYS.USER_AVATAR, getJson.config.userAvatar);
-          }
-          if (getJson.config.customBackground !== undefined) {
-            setCustomBackgroundState(getJson.config.customBackground);
-            if (getJson.config.customBackground) {
-              safeSetItem(STORAGE_KEYS.CUSTOM_BACKGROUND, getJson.config.customBackground);
-            } else {
-              safeRemoveItem(STORAGE_KEYS.CUSTOM_BACKGROUND);
-            }
-          }
-          if (getJson.config.themeId) {
-            setThemeIdState(getJson.config.themeId);
-            safeSetItem(STORAGE_KEYS.THEME_ID, getJson.config.themeId);
-          }
-          if (
-            getJson.config.language &&
-            SUPPORTED_LANGUAGE_CODES.includes(getJson.config.language as SupportedLanguage)
-          ) {
-            setLanguageState(getJson.config.language);
-            safeSetItem(STORAGE_KEYS.LANGUAGE, getJson.config.language);
-          }
-          if (getJson.config.timezone) {
-            setTimezoneState(getJson.config.timezone);
-            safeSetItem(STORAGE_KEYS.TIMEZONE, getJson.config.timezone);
-          }
-        }
-      }
 
-      if (isAdmin) {
-        const postRes = await fetch("/api/sync", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-admin-password": adminPassword,
-          },
-          body: JSON.stringify({
-            articles,
-            config: {
-              siteName,
-              userAvatar,
-              customBackground,
-              themeId,
-              language,
-              timezone,
-            },
-          }),
-        });
-
-        if (postRes.ok) {
-          const postJson = await postRes.json();
-          if (postJson.ok) {
-            setSyncStatus("success");
-            setSyncMessage(`${t("syncSuccessMsg")} (${postJson.syncedTo})`);
-            return true;
-          }
-        }
+    if (stateRef.current.isAdmin) {
+      // Pull newer remote changes first if we didn't just edit locally
+      const pulled = await pullFromCloud(true);
+      if (pulled.ok && pulled.hasRemote && lastAppliedUpdatedAtRef.current > 0) {
+        // Still push so any local edits are guaranteed persisted
+        return pushSnapshotToCloud(false);
       }
-
-      setSyncStatus("success");
-      setSyncMessage(t("syncDoneMsg"));
-      return true;
-    } catch (err: unknown) {
-      setSyncStatus("error");
-      const message = err instanceof Error ? err.message : t("syncFailedMsg");
-      setSyncMessage(message || t("syncFailedMsg"));
-      return false;
+      return pushSnapshotToCloud(false);
     }
+
+    const res = await pullFromCloud(false);
+    return res.ok;
   };
 
   const bindObjectStorage = async (
@@ -736,7 +1333,7 @@ export function BlogProvider({ children }: { children: ReactNode }) {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-admin-password": adminPassword,
+          "x-admin-password": stateRef.current.adminPassword,
         },
         body: JSON.stringify(input),
       });
@@ -767,7 +1364,7 @@ export function BlogProvider({ children }: { children: ReactNode }) {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-admin-password": adminPassword,
+          "x-admin-password": stateRef.current.adminPassword,
         },
         body: JSON.stringify({ clear: true }),
       });
@@ -791,7 +1388,7 @@ export function BlogProvider({ children }: { children: ReactNode }) {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-admin-password": adminPassword,
+          "x-admin-password": stateRef.current.adminPassword,
         },
         body: JSON.stringify(input),
       });
@@ -822,7 +1419,7 @@ export function BlogProvider({ children }: { children: ReactNode }) {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-admin-password": adminPassword,
+          "x-admin-password": stateRef.current.adminPassword,
         },
         body: JSON.stringify({ clear: true }),
       });
@@ -847,7 +1444,12 @@ export function BlogProvider({ children }: { children: ReactNode }) {
   };
 
   const uploadImageAsset = async (dataUrl: string): Promise<string> => {
-    if (!isAdmin || !infraStatus.bucket.connected) {
+    const provider = infraStatus.bucket.provider;
+    const isStaticOrOffline =
+      provider === "Static SPA" || provider === "Offline" || infraStatus.database.provider === "Static SPA";
+
+    // Always try server /api/upload (S3 bucket OR Node local .data/uploads/) when admin & backend reachable
+    if (!stateRef.current.isAdmin || isStaticOrOffline) {
       return dataUrl;
     }
     try {
@@ -855,18 +1457,19 @@ export function BlogProvider({ children }: { children: ReactNode }) {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-admin-password": adminPassword,
+          "x-admin-password": stateRef.current.adminPassword,
         },
         body: JSON.stringify({ dataUrl }),
       });
-      if (res.ok) {
+      const ctype = res.headers.get("content-type") || "";
+      if (res.ok && ctype.includes("application/json")) {
         const json = await res.json();
         if (json.ok && json.url) {
           return json.url as string;
         }
       }
     } catch {
-      // Fallback to dataUrl
+      // Fallback to dataUrl when upload endpoint is unavailable
     }
     return dataUrl;
   };
@@ -895,6 +1498,9 @@ export function BlogProvider({ children }: { children: ReactNode }) {
       changeAdminPassword,
       siteName,
       setSiteName,
+      adminName,
+      displayAuthorName,
+      setAdminName,
       userAvatar,
       setUserAvatar,
       customBackground,
@@ -914,6 +1520,7 @@ export function BlogProvider({ children }: { children: ReactNode }) {
       currentDateString,
       syncStatus,
       syncMessage,
+      lastSyncedAt,
       syncWithCloud,
       infraStatus,
       refreshInfraStatus,
@@ -934,8 +1541,9 @@ export function BlogProvider({ children }: { children: ReactNode }) {
       isDraftLoaded,
       draftSavedAt,
       isAdmin,
-      adminPassword,
       siteName,
+      adminName,
+      displayAuthorName,
       userAvatar,
       customBackground,
       currentTheme,
@@ -948,6 +1556,7 @@ export function BlogProvider({ children }: { children: ReactNode }) {
       currentDateString,
       syncStatus,
       syncMessage,
+      lastSyncedAt,
       infraStatus,
       refreshInfraStatus,
     ],

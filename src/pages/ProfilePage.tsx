@@ -10,6 +10,7 @@ import {
   Copy,
   Database,
   Download,
+  Edit3,
   FileArchive,
   Globe,
   HardDrive,
@@ -28,7 +29,7 @@ import {
   UserCircle,
   X,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { Avatar, BrandMark } from "@/components/BlogUI";
 import { type DatabaseProviderId, useBlogStore } from "@/lib/blog-store";
@@ -182,6 +183,9 @@ export function ProfilePage() {
     adminLogout,
     changeAdminPassword,
     siteName,
+    adminName,
+    displayAuthorName,
+    setAdminName,
     syncStatus,
     syncMessage,
     syncWithCloud,
@@ -212,6 +216,7 @@ export function ProfilePage() {
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [showSiteNameModal, setShowSiteNameModal] = useState(false);
+  const [showAdminNameModal, setShowAdminNameModal] = useState(false);
   const [showPagesGuideModal, setShowPagesGuideModal] = useState(false);
   const [guideTab, setGuideTab] = useState<"github" | "cf" | "tencent" | "aliyun" | "docker">("github");
 
@@ -222,12 +227,15 @@ export function ProfilePage() {
 
   const [inputPassword, setInputPassword] = useState("");
   const [loginError, setLoginError] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
 
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordMsg, setPasswordMsg] = useState("");
 
   const [newSiteName, setNewSiteName] = useState(siteName);
+  const [newAdminName, setNewAdminName] = useState(displayAuthorName);
+  const [updateExistingAuthor, setUpdateExistingAuthor] = useState(true);
 
   // Object Storage Binding form state
   const [s3Provider, setS3Provider] = useState("Cloudflare R2");
@@ -262,6 +270,26 @@ export function ProfilePage() {
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [zipMsg, setZipMsg] = useState("");
 
+  // Hydrate empty S3 form fields once backend infraStatus resolves
+  useEffect(() => {
+    if (infraStatus.bucket.endpoint && !s3Endpoint) {
+      setS3Endpoint(infraStatus.bucket.endpoint);
+    }
+    if (infraStatus.bucket.bucketName && !s3Bucket) {
+      setS3Bucket(infraStatus.bucket.bucketName);
+    }
+    if (infraStatus.bucket.publicBaseUrl && !s3PublicBaseUrl) {
+      setS3PublicBaseUrl(infraStatus.bucket.publicBaseUrl);
+    }
+  }, [
+    infraStatus.bucket.bucketName,
+    infraStatus.bucket.endpoint,
+    infraStatus.bucket.publicBaseUrl,
+    s3Bucket,
+    s3Endpoint,
+    s3PublicBaseUrl,
+  ]);
+
   const primaryContrast = getContrastText(theme.primary);
   const isDesktop = layoutMode === "desktop";
 
@@ -271,35 +299,43 @@ export function ProfilePage() {
     { value: String(savedIds.length), label: t("statSaved") },
   ];
 
-  const handleLogin = () => {
+  const handleLogin = async () => {
+    if (loginBusy) return;
     setLoginError("");
-    const success = adminLogin(inputPassword);
-    if (success) {
-      setShowLoginModal(false);
-      setInputPassword("");
-    } else {
-      setLoginError(t("loginWrongPwd"));
+    setLoginBusy(true);
+    try {
+      const success = await adminLogin(inputPassword);
+      if (success) {
+        setShowLoginModal(false);
+        setInputPassword("");
+      } else {
+        setLoginError(t("loginWrongPwd"));
+      }
+    } finally {
+      setLoginBusy(false);
     }
   };
 
-  const handleChangePassword = () => {
+  const handleChangePassword = async () => {
     setPasswordMsg("");
     if (!newPassword.trim()) {
-      setPasswordMsg(t("loginWrongPwd"));
+      setPasswordMsg(t("pwdEmptyMsg"));
       return;
     }
     if (newPassword !== confirmPassword) {
-      setPasswordMsg(t("loginWrongPwd"));
+      setPasswordMsg(t("pwdMismatchMsg"));
       return;
     }
-    changeAdminPassword(newPassword.trim());
-    setPasswordMsg("OK");
-    setTimeout(() => {
-      setShowPasswordModal(false);
-      setNewPassword("");
-      setConfirmPassword("");
-      setPasswordMsg("");
-    }, 800);
+    const res = await changeAdminPassword(newPassword.trim());
+    setPasswordMsg(res.ok ? "OK" : res.message);
+    if (res.ok) {
+      setTimeout(() => {
+        setShowPasswordModal(false);
+        setNewPassword("");
+        setConfirmPassword("");
+        setPasswordMsg("");
+      }, 800);
+    }
   };
 
   const handlePickAvatar = async () => {
@@ -511,7 +547,7 @@ export function ProfilePage() {
                   className="w-14 h-14 rounded-full object-cover"
                 />
               ) : (
-                <Avatar name={t("authorPenName").slice(0, 1)} tone={theme.accentSoft} size={56} />
+                <Avatar name={displayAuthorName.slice(0, 1)} tone={theme.accentSoft} size={56} />
               )}
               <span
                 className="absolute -bottom-0.5 -end-0.5 w-[20px] h-[20px] rounded-full flex items-center justify-center border-2 border-white"
@@ -523,9 +559,24 @@ export function ProfilePage() {
 
             <div className="flex-1 ms-3 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-[20px] font-black tracking-tight" style={{ color: theme.text }}>
-                  {t("authorPenName")}
+                <h2 className="text-[20px] font-black tracking-tight truncate" style={{ color: theme.text }}>
+                  {displayAuthorName}
                 </h2>
+                {isAdmin ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewAdminName(adminName || displayAuthorName);
+                      setUpdateExistingAuthor(true);
+                      setShowAdminNameModal(true);
+                    }}
+                    aria-label={t("changeAdminNameTitle")}
+                    className="p-1 rounded-md cursor-pointer transition-opacity hover:opacity-75"
+                    style={{ color: theme.accent }}
+                  >
+                    <Edit3 size={14} />
+                  </button>
+                ) : null}
                 {isAdmin ? (
                   <span
                     className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold"
@@ -1451,6 +1502,34 @@ export function ProfilePage() {
           <ChevronRight size={18} style={{ color: theme.subText }} className="rtl:rotate-180" />
         </button>
 
+        {/* Admin Display Name */}
+        {isAdmin ? (
+          <button
+            type="button"
+            onClick={() => {
+              setNewAdminName(adminName || displayAuthorName);
+              setUpdateExistingAuthor(true);
+              setShowAdminNameModal(true);
+            }}
+            className="w-full text-start flex items-center justify-between px-4 py-3.5 border-b cursor-pointer hover:opacity-90"
+            style={{ borderColor: theme.border }}
+          >
+            <div className="flex items-center gap-3 flex-1 min-w-0">
+              <Edit3 size={19} style={{ color: theme.primary }} className="shrink-0" />
+              <div className="min-w-0">
+                <div className="text-[14px] font-extrabold" style={{ color: theme.text }}>
+                  {t("adminNameLabel")}
+                </div>
+                <div className="text-[11.5px] mt-0.5 truncate" style={{ color: theme.subText }}>
+                  {t("adminNameCurrentPrefix")}
+                  {displayAuthorName}
+                </div>
+              </div>
+            </div>
+            <ChevronRight size={18} style={{ color: theme.subText }} className="rtl:rotate-180" />
+          </button>
+        ) : null}
+
         {/* Avatar */}
         <button
           type="button"
@@ -1538,7 +1617,7 @@ export function ProfilePage() {
                 {t("cloudSyncLabel")}
               </div>
               <div className="text-[11.5px] mt-0.5 truncate" style={{ color: theme.subText }}>
-                {syncMessage || t("cloudSyncDesc")}
+                {syncMessage || t("syncRealtimeHint")}
               </div>
             </div>
           </div>
@@ -1958,7 +2037,7 @@ fly launch --copy-config --no-deploy && fly secrets set PASSWORD=123456 && fly d
             value={inputPassword}
             onChange={(e) => setInputPassword(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") handleLogin();
+              if (e.key === "Enter") void handleLogin();
             }}
             placeholder={t("pwdPlaceholder")}
             autoFocus
@@ -1989,15 +2068,16 @@ fly launch --copy-config --no-deploy && fly secrets set PASSWORD=123456 && fly d
             </button>
             <button
               type="button"
-              onClick={handleLogin}
-              className="px-4 py-2 text-[13px] font-extrabold cursor-pointer"
+              disabled={loginBusy}
+              onClick={() => void handleLogin()}
+              className="px-4 py-2 text-[13px] font-extrabold cursor-pointer disabled:opacity-60"
               style={{
                 backgroundColor: theme.primary,
                 color: primaryContrast,
                 borderRadius: 10,
               }}
             >
-              {t("confirmLogin")}
+              {loginBusy ? t("loginChecking") : t("confirmLogin")}
             </button>
           </div>
         </ModalDialog>
@@ -2033,7 +2113,7 @@ fly launch --copy-config --no-deploy && fly secrets set PASSWORD=123456 && fly d
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") handleChangePassword();
+              if (e.key === "Enter") void handleChangePassword();
             }}
             placeholder={t("confirmPwdPlaceholder")}
             className="w-full px-3.5 py-2.5 text-[14px] outline-none bg-transparent mt-3"
@@ -2050,7 +2130,7 @@ fly launch --copy-config --no-deploy && fly secrets set PASSWORD=123456 && fly d
               className="text-[12px] mt-2"
               style={{ color: passwordMsg === "OK" ? theme.accent : "#E6675B" }}
             >
-              {passwordMsg}
+              {passwordMsg === "OK" ? t("pwdUpdatedMsg") : passwordMsg}
             </p>
           ) : null}
           <div className="flex justify-end gap-2.5 mt-5">
@@ -2070,7 +2150,7 @@ fly launch --copy-config --no-deploy && fly secrets set PASSWORD=123456 && fly d
             </button>
             <button
               type="button"
-              onClick={handleChangePassword}
+              onClick={() => void handleChangePassword()}
               className="px-4 py-2 text-[13px] font-extrabold cursor-pointer"
               style={{
                 backgroundColor: theme.primary,
@@ -2139,6 +2219,89 @@ fly launch --copy-config --no-deploy && fly secrets set PASSWORD=123456 && fly d
               onClick={() => {
                 if (newSiteName.trim()) setSiteName(newSiteName.trim());
                 setShowSiteNameModal(false);
+              }}
+              className="px-4 py-2 text-[13px] font-extrabold cursor-pointer"
+              style={{
+                backgroundColor: theme.primary,
+                color: primaryContrast,
+                borderRadius: 10,
+              }}
+            >
+              {t("confirmSave")}
+            </button>
+          </div>
+        </ModalDialog>
+      ) : null}
+
+      {/* Modify Admin Name Modal */}
+      {showAdminNameModal ? (
+        <ModalDialog
+          title={t("changeAdminNameTitle")}
+          onClose={() => setShowAdminNameModal(false)}
+          cardBg={theme.cardBg}
+          textColor={theme.text}
+          subTextColor={theme.subText}
+          borderRadius={theme.borderRadius}
+        >
+          <p className="text-[12.5px] leading-[18px] mb-4" style={{ color: theme.subText }}>
+            {t("adminNameModalDesc")}
+          </p>
+          <input
+            type="text"
+            value={newAdminName}
+            onChange={(e) => setNewAdminName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && newAdminName.trim()) {
+                setAdminName(newAdminName.trim(), updateExistingAuthor);
+                setShowAdminNameModal(false);
+              }
+            }}
+            placeholder={t("adminNamePlaceholder")}
+            maxLength={24}
+            autoFocus
+            className="w-full px-3.5 py-2.5 text-[14px] outline-none bg-transparent"
+            style={{
+              color: theme.text,
+              borderColor: theme.border,
+              borderWidth: 1,
+              borderStyle: "solid",
+              borderRadius: 12,
+            }}
+          />
+          <label className="flex items-center gap-2 mt-3.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={updateExistingAuthor}
+              onChange={(e) => setUpdateExistingAuthor(e.target.checked)}
+              className="w-4 h-4 accent-current"
+              style={{ accentColor: theme.primary }}
+            />
+            <span className="text-[12px] font-bold" style={{ color: theme.subText }}>
+              {t("updateExistingAuthorLabel")}
+            </span>
+          </label>
+          <div className="flex justify-end gap-2.5 mt-5">
+            <button
+              type="button"
+              onClick={() => setShowAdminNameModal(false)}
+              className="px-4 py-2 text-[13px] font-bold cursor-pointer"
+              style={{
+                borderColor: theme.border,
+                borderWidth: 1,
+                borderStyle: "solid",
+                borderRadius: 10,
+                color: theme.subText,
+              }}
+            >
+              {t("cancelButton")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (newAdminName.trim()) {
+                  setAdminName(newAdminName.trim(), updateExistingAuthor);
+                }
+                setShowAdminNameModal(false);
               }}
               className="px-4 py-2 text-[13px] font-extrabold cursor-pointer"
               style={{

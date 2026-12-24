@@ -15,6 +15,7 @@ export function DiscoverPage({ onOpenArticle }: { onOpenArticle: (id: string) =>
     theme,
     currentTimeString,
     currentDateString,
+    displayAuthorName,
     layoutMode,
     t,
   } = useBlogStore();
@@ -70,7 +71,7 @@ export function DiscoverPage({ onOpenArticle }: { onOpenArticle: (id: string) =>
             className="text-[26px] sm:text-[28px] leading-[34px] font-black tracking-tight"
             style={{ color: theme.text }}
           >
-            {t("greetingMorning")}
+            {t("greetingMorning").replace(t("authorPenName"), displayAuthorName)}
           </h2>
           <p className="text-[13px] mt-1.5" style={{ color: theme.subText }}>
             {t("discoverSubtitle")}

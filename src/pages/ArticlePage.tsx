@@ -7,12 +7,14 @@ import {
   CheckCircle2,
   Edit3,
   Heart,
+  Maximize2,
   Sparkles,
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
 
 import { Avatar, BrandMark, TOPIC_LABEL_KEYS } from "@/components/BlogUI";
+import { ImageLightbox } from "@/components/ImageLightbox";
 import { useBlogStore } from "@/lib/blog-store";
 import { getContrastText } from "@/lib/theme-presets";
 
@@ -42,6 +44,7 @@ export function ArticlePage({
   } = useBlogStore();
 
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
   const article = getArticle(articleId);
 
@@ -158,19 +161,37 @@ export function ArticlePage({
 
       {/* Banner or Image Gallery */}
       {article.images && article.images.length > 0 ? (
-        <div className="mt-4 flex items-center gap-3 overflow-x-auto no-scrollbar">
+        <div className="mt-4 flex flex-col gap-3">
           {article.images.map((imgUri, index) => (
-            <div key={index} className="relative shrink-0">
+            <button
+              key={index}
+              type="button"
+              onClick={() => setLightboxIndex(index)}
+              aria-label={t("fullImageHint")}
+              className="group relative w-full overflow-hidden flex items-center justify-center p-1.5 cursor-zoom-in transition-shadow hover:shadow-md"
+              style={{
+                backgroundColor: accentSoftColor,
+                borderColor: theme.border,
+                borderWidth: 1,
+                borderStyle: theme.borderStyle || "solid",
+                borderRadius: theme.borderRadius === 0 ? 0 : Math.min(theme.borderRadius, 20),
+              }}
+            >
               <img
                 src={imgUri}
                 alt={`${article.title} ${index + 1}`}
-                className="w-[300px] h-[180px] object-cover"
-                style={{ borderRadius: theme.borderRadius === 0 ? 0 : 20 }}
+                className="w-full h-auto max-h-[82vh] object-contain block"
+                style={{
+                  borderRadius: theme.borderRadius === 0 ? 0 : Math.min(theme.borderRadius, 14),
+                }}
               />
-              <span className="absolute bottom-2.5 end-2.5 bg-black/65 text-white text-[11px] font-extrabold px-2 py-1 rounded-lg">
-                {index + 1} / {article.images!.length}
+              <span className="absolute bottom-3 end-3 inline-flex items-center gap-1.5 bg-black/70 text-white text-[11px] font-extrabold px-2.5 py-1 rounded-lg opacity-90 group-hover:opacity-100 transition-opacity">
+                <Maximize2 size={12} />
+                <span>
+                  {index + 1} / {article.images!.length} · {t("fullImageHint")}
+                </span>
               </span>
-            </div>
+            </button>
           ))}
         </div>
       ) : (
@@ -414,6 +435,14 @@ export function ArticlePage({
           </div>
         </div>
       ) : null}
+
+      <ImageLightbox
+        images={article.images || []}
+        index={lightboxIndex}
+        title={article.title}
+        onClose={() => setLightboxIndex(null)}
+        onChangeIndex={setLightboxIndex}
+      />
     </div>
   );
 }

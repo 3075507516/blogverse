@@ -116,40 +116,64 @@ function saveBackendConfig(cfg: PersistedBackendConfig): void {
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2), "utf8");
 }
 
-function loadSyncState(): { articles: unknown[] | null; config: Record<string, unknown> | null } {
+function loadSyncState(): {
+  articles: unknown[] | null;
+  config: Record<string, unknown> | null;
+  updatedAt: number;
+} {
   ensureDataDirs();
   try {
     if (fs.existsSync(SYNC_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(SYNC_FILE, "utf8")) as {
         articles?: unknown[];
         config?: Record<string, unknown>;
+        updatedAt?: number;
       };
+      const cfg =
+        parsed.config && typeof parsed.config === "object" ? parsed.config : null;
+      const ts =
+        typeof parsed.updatedAt === "number"
+          ? parsed.updatedAt
+          : typeof cfg?.updatedAt === "number"
+            ? cfg.updatedAt
+            : 0;
       return {
         articles: Array.isArray(parsed.articles) ? parsed.articles : null,
-        config: parsed.config && typeof parsed.config === "object" ? parsed.config : null,
+        config: cfg,
+        updatedAt: ts,
       };
     }
   } catch {
     // ignore corrupt sync file
   }
-  return { articles: null, config: null };
+  return { articles: null, config: null, updatedAt: 0 };
 }
 
-function saveSyncState(articles: unknown[] | null, config: Record<string, unknown> | null): void {
+function saveSyncState(
+  articles: unknown[] | null,
+  config: Record<string, unknown> | null,
+  updatedAt: number,
+): void {
   ensureDataDirs();
-  fs.writeFileSync(SYNC_FILE, JSON.stringify({ articles, config }, null, 2), "utf8");
+  fs.writeFileSync(
+    SYNC_FILE,
+    JSON.stringify({ articles, config, updatedAt }, null, 2),
+    "utf8",
+  );
 }
 
+let backendConfig = loadBackendConfig();
 let adminPassword =
+  backendConfig.adminPassword ||
   process.env.PASSWORD ||
   process.env.ADMIN_PASSWORD ||
   process.env.VITE_PASSWORD ||
   "123456";
 
-let backendConfig = loadBackendConfig();
 const initialSync = loadSyncState();
 let syncedArticles: unknown[] | null = initialSync.articles;
 let syncedConfig: Record<string, unknown> | null = initialSync.config;
+let syncedUpdatedAt: number = initialSync.updatedAt;
 const uploadedImages = new Map<string, { mimeType: string; buffer: Buffer }>();
 
 async function startServer() {
@@ -261,6 +285,8 @@ async function startServer() {
       return;
     }
     adminPassword = newPassword.trim();
+    backendConfig = { ...backendConfig, adminPassword };
+    saveBackendConfig(backendConfig);
     res.json({ ok: true });
   });
 
@@ -484,11 +510,20 @@ async function startServer() {
       try {
         const result = await syncReadFromExternalDatabase(dbCfg);
         if (result.ok) {
+          const remoteCfg =
+            result.config && typeof result.config === "object"
+              ? result.config
+              : syncedConfig;
+          const remoteUpdatedAt =
+            typeof remoteCfg?.updatedAt === "number"
+              ? remoteCfg.updatedAt
+              : syncedUpdatedAt;
           res.json({
             ok: true,
             source: result.source,
             articles: result.articles ?? syncedArticles,
-            config: result.config ?? syncedConfig,
+            config: remoteCfg,
+            updatedAt: remoteUpdatedAt,
           });
           return;
         }
@@ -499,9 +534,10 @@ async function startServer() {
 
     res.json({
       ok: true,
-      source: syncedArticles || syncedConfig ? "file" : "local",
+      source: syncedArticles !== null || syncedConfig !== null ? "file" : "local",
       articles: syncedArticles,
       config: syncedConfig,
+      updatedAt: syncedUpdatedAt,
     });
   });
 
@@ -516,25 +552,40 @@ async function startServer() {
     const payload = (req.body ?? {}) as {
       articles?: unknown[];
       config?: Record<string, unknown>;
+      updatedAt?: number;
     };
+
+    const nowTs =
+      typeof payload.updatedAt === "number" && Number.isFinite(payload.updatedAt)
+        ? Math.max(payload.updatedAt, syncedUpdatedAt + 1)
+        : Date.now();
 
     if (Array.isArray(payload.articles)) {
       syncedArticles = payload.articles;
     }
     if (payload.config && typeof payload.config === "object") {
-      syncedConfig = { ...(syncedConfig ?? {}), ...payload.config };
+      syncedConfig = { ...(syncedConfig ?? {}), ...payload.config, updatedAt: nowTs };
+    } else if (syncedConfig) {
+      syncedConfig = { ...syncedConfig, updatedAt: nowTs };
+    } else {
+      syncedConfig = { updatedAt: nowTs };
     }
-    saveSyncState(syncedArticles, syncedConfig);
+    syncedUpdatedAt = nowTs;
+    saveSyncState(syncedArticles, syncedConfig, syncedUpdatedAt);
 
     const dbCfg = resolveEffectiveDatabaseConfig(backendConfig);
     if (dbCfg) {
       try {
-        const result = await syncWriteToExternalDatabase(dbCfg, payload);
+        const result = await syncWriteToExternalDatabase(dbCfg, {
+          articles: payload.articles,
+          config: syncedConfig ?? undefined,
+        });
         if (result.ok) {
           res.json({
             ok: true,
             syncedTo: result.syncedTo,
             timestamp: result.timestamp,
+            updatedAt: syncedUpdatedAt,
           });
           return;
         }
@@ -546,7 +597,8 @@ async function startServer() {
     res.json({
       ok: true,
       syncedTo: "server-disk",
-      timestamp: Date.now(),
+      timestamp: nowTs,
+      updatedAt: syncedUpdatedAt,
     });
   });
 
@@ -570,9 +622,14 @@ async function startServer() {
       return;
     }
 
-    const mimeType = match[1];
+    const mimeType = match[1].toLowerCase().trim();
+    if (!mimeType.startsWith("image/") || mimeType === "image/svg+xml") {
+      res.status(400).json({ ok: false, error: "Only raster image uploads are allowed" });
+      return;
+    }
     const buffer = Buffer.from(match[2], "base64");
-    const ext = mimeType.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "png";
+    const rawExt = mimeType.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "png";
+    const ext = rawExt === "jpeg" ? "jpg" : rawExt.slice(0, 8);
     const key = `uploads/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
 
     const s3Cfg = backendConfig.objectStorage;
@@ -626,17 +683,19 @@ async function startServer() {
     const memEntry = uploadedImages.get(key);
     if (memEntry) {
       res.setHeader("Content-Type", memEntry.mimeType);
+      res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
       res.send(memEntry.buffer);
       return;
     }
 
     const fileName = key.replace(/^uploads\//, "");
-    const localFile = path.join(UPLOADS_DIR, fileName);
-    if (fs.existsSync(localFile)) {
+    const localFile = path.resolve(UPLOADS_DIR, path.basename(fileName));
+    if (localFile.startsWith(UPLOADS_DIR) && fs.existsSync(localFile)) {
       const mimeFile = `${localFile}.mime`;
       const mimeType = fs.existsSync(mimeFile) ? fs.readFileSync(mimeFile, "utf8") : "image/png";
       res.setHeader("Content-Type", mimeType);
+      res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
       res.send(fs.readFileSync(localFile));
       return;
@@ -648,6 +707,7 @@ async function startServer() {
         const getRes = await s3Request(s3Cfg, { method: "GET", key });
         if (getRes.status >= 200 && getRes.status < 300) {
           res.setHeader("Content-Type", getRes.headers.get("content-type") || "image/png");
+          res.setHeader("X-Content-Type-Options", "nosniff");
           res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
           res.send(getRes.body);
           return;

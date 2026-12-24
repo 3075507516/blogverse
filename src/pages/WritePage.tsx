@@ -1,7 +1,8 @@
-import { CloudUpload, Images, Info, Send, X } from "lucide-react";
+import { CloudUpload, Images, Info, Maximize2, Send, X } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { TOPIC_LABEL_KEYS, TopicPill } from "@/components/BlogUI";
+import { ImageLightbox } from "@/components/ImageLightbox";
 import type { Article, Topic } from "@/lib/blog-data";
 import { type BlogDraft, useBlogStore } from "@/lib/blog-store";
 import { pickLocalImages } from "@/lib/image-picker";
@@ -30,7 +31,7 @@ export function WritePage({
 
   return (
     <WriteEditor
-      key={editId ? `edit-${editId}` : (draft?.savedAt ?? "new-draft")}
+      key={editId ? `edit-${editId}` : "new-draft"}
       initialDraft={draft}
       editingArticle={editingArticle}
       isAdmin={isAdmin}
@@ -57,6 +58,7 @@ function WriteEditor({
     createArticle,
     updateArticle,
     uploadImageAsset,
+    displayAuthorName,
     layoutMode,
     theme,
     t,
@@ -82,6 +84,7 @@ function WriteEditor({
   const [mode, setMode] = useState<"edit" | "preview">("edit");
   const [publishToast, setPublishToast] = useState("");
   const [uploadingImages, setUploadingImages] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
   const wordCount = useMemo(() => title.trim().length + body.trim().length, [body, title]);
   const primaryContrast = getContrastText(theme.primary);
@@ -139,9 +142,9 @@ function WriteEditor({
         topic,
         excerpt: body.slice(0, 90).replace(/\n/g, " ") + "…",
         author: {
-          name: t("authorPenName"),
+          name: displayAuthorName,
           role: t("authorPenRole"),
-          initials: t("authorPenName").slice(0, 1),
+          initials: displayAuthorName.slice(0, 1),
           tone: theme.accentSoft,
         },
         accent: theme.accent,
@@ -218,15 +221,28 @@ function WriteEditor({
         </div>
 
         {images.length > 0 ? (
-          <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar py-1.5">
+          <div className="flex items-center gap-3 overflow-x-auto no-scrollbar py-2">
             {images.map((imgUri, index) => (
               <div key={index} className="relative shrink-0">
-                <img
-                  src={imgUri}
-                  alt={`${t("articleImages")} ${index + 1}`}
-                  className="w-20 h-20 object-cover"
-                  style={{ borderRadius: theme.borderRadius === 0 ? 0 : 12 }}
-                />
+                <button
+                  type="button"
+                  onClick={() => setLightboxIndex(index)}
+                  aria-label={t("fullImageHint")}
+                  className="w-28 h-24 flex items-center justify-center p-1 cursor-zoom-in overflow-hidden"
+                  style={{
+                    backgroundColor: theme.accentSoft,
+                    borderColor: theme.border,
+                    borderWidth: 1,
+                    borderStyle: theme.borderStyle || "solid",
+                    borderRadius: theme.borderRadius === 0 ? 0 : 12,
+                  }}
+                >
+                  <img
+                    src={imgUri}
+                    alt={`${t("articleImages")} ${index + 1}`}
+                    className="max-w-full max-h-full w-auto h-auto object-contain block"
+                  />
+                </button>
                 <button
                   type="button"
                   onClick={() => handleRemoveImage(index)}
@@ -294,19 +310,39 @@ function WriteEditor({
         {title || t("previewTitleFallback")}
       </h2>
       <p className="text-[12px] mt-2.5" style={{ color: theme.subText }}>
-        {t("authorPenName")} · {t("justNow")}
+        {displayAuthorName} · {t("justNow")}
       </p>
 
       {images.length > 0 ? (
-        <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar mt-4">
+        <div className="flex flex-col gap-3 mt-4">
           {images.map((img, i) => (
-            <img
+            <button
               key={i}
-              src={img}
-              alt={`Preview ${i + 1}`}
-              className="w-[140px] h-[100px] object-cover shrink-0"
-              style={{ borderRadius: theme.borderRadius === 0 ? 0 : 12 }}
-            />
+              type="button"
+              onClick={() => setLightboxIndex(i)}
+              aria-label={t("fullImageHint")}
+              className="group relative w-full flex items-center justify-center p-1.5 cursor-zoom-in overflow-hidden"
+              style={{
+                backgroundColor: theme.accentSoft,
+                borderColor: theme.border,
+                borderWidth: 1,
+                borderStyle: theme.borderStyle || "solid",
+                borderRadius: theme.borderRadius === 0 ? 0 : 12,
+              }}
+            >
+              <img
+                src={img}
+                alt={`Preview ${i + 1}`}
+                className="w-full h-auto max-h-[70vh] object-contain block"
+                style={{ borderRadius: theme.borderRadius === 0 ? 0 : 8 }}
+              />
+              <span className="absolute bottom-2.5 end-2.5 inline-flex items-center gap-1 bg-black/70 text-white text-[10.5px] font-extrabold px-2 py-0.5 rounded-md opacity-90 group-hover:opacity-100">
+                <Maximize2 size={11} />
+                <span>
+                  {i + 1} / {images.length}
+                </span>
+              </span>
+            </button>
           ))}
         </div>
       ) : null}
@@ -442,6 +478,14 @@ function WriteEditor({
           {t("draftSavedPrefix")} · {draftSavedAt}
         </p>
       ) : null}
+
+      <ImageLightbox
+        images={images}
+        index={lightboxIndex}
+        title={title || t("articleImages")}
+        onClose={() => setLightboxIndex(null)}
+        onChangeIndex={setLightboxIndex}
+      />
     </div>
   );
 }
